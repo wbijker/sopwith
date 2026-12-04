@@ -1,5 +1,6 @@
 #include "game.h"
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #define BULLET_V   640.0f
@@ -42,7 +43,14 @@ static void FireGun(Game *g, const Plane *p, bool hostile) {
     g->sfx |= SFX_GUN;
 }
 
+static void Say(Game *g, const char *text, float secs) {
+    snprintf(g->msg, sizeof g->msg, "%s", text);
+    g->msgTimer = secs;
+}
+
 /* ---------- the player ---------- */
+int game_max_hp(const Game *g) { return g->expert ? 2 : 4; }       /* bullet hits a plane can take */
+
 /* Put the player's plane back on the runway, engine idling, facing the enemy, fully loaded. */
 static void ResetPlayer(Game *g) {
     Plane *p = &g->player;
@@ -51,13 +59,40 @@ static void ResetPlayer(Game *g) {
     p->grounded = true;
     p->x = g->world.homeX - g->world.stripHalf + 60;
     p->y = g->world.homeY + WHEEL;
+    p->hp = game_max_hp(g);
     g->ammo = AMMO_MAX;
     g->bombsLeft = BOMBS_MAX;
+    g->fuel = FUEL_MAX;
+    g->state = ST_PLAY;
+    for (int i = 0; i < MAX_BULLETS; i++) if (g->bullets[i].hostile) g->bullets[i].live = false;
 }
 
-static void KillPlayer(Game *g) {
-    game_explode(g, g->player.x, g->player.y, 1.3f);
-    ResetPlayer(g);
+static void KillPlayer(Game *g, const char *why) {
+    Plane *p = &g->player;
+    if (!p->alive) return;
+    game_explode(g, p->x, p->y, 1.3f);
+    p->alive = false;
+    g->lives--;
+    g->state = ST_DEAD;
+    g->stateTimer = 2.5f;
+    Say(g, why, 2.5f);
+}
+
+/* Standing on the home strip, the ground crew refuels, rearms and patches the plane up. */
+static void Service(Game *g, float dt) {
+    Plane *p = &g->player;
+    bool full = g->fuel >= FUEL_MAX && g->ammo >= AMMO_MAX && g->bombsLeft >= BOMBS_MAX && p->hp >= game_max_hp(g);
+    if (full) return;
+    g->fuel = fminf(FUEL_MAX, g->fuel + 45 * dt);
+    p->bombCd -= dt;                    /* reused as the loading clock while parked */
+    if (p->bombCd <= 0) {
+        p->bombCd = 0.3f;
+        if (g->ammo < AMMO_MAX) g->ammo = g->ammo + 30 > AMMO_MAX ? AMMO_MAX : g->ammo + 30;
+        if (g->bombsLeft < BOMBS_MAX) g->bombsLeft++;
+        if (p->hp < game_max_hp(g)) p->hp++;
+    }
+    if (g->fuel >= FUEL_MAX && g->ammo >= AMMO_MAX && g->bombsLeft >= BOMBS_MAX && p->hp >= game_max_hp(g))
+        Say(g, "REFUELLED AND REARMED", 1.6f);
 }
 
 /* ---------- targets ---------- */
@@ -134,7 +169,7 @@ static void Blast(Game *g, float x, float y) {
         if (InTarget(t, x, y, BLAST_R)) DamageTarget(g, t, 10);
     }
     Plane *p = &g->player;
-    if (p->alive && hypotf(p->x - x, p->y - y) < BLAST_R + 6) KillPlayer(g);     /* too low, too slow */
+    if (p->alive && hypotf(p->x - x, p->y - y) < BLAST_R + 6) KillPlayer(g, "CAUGHT IN THE BLAST");    /* too low, too slow */
 }
 
 static void UpdateBombs(Game *g, float dt) {
@@ -167,9 +202,13 @@ static void UpdatePlayer(Game *g, Input in, float dt) {
     Plane *p = &g->player;
     if (!p->alive) return;
     PlaneCtl c = { in.pitch, in.throttle, in.flip };
-    int ev = plane_step(p, &g->world, c, true, dt);
-    if (ev == EV_CRASH) { KillPlayer(g); return; }
+    bool wasStalled = p->stalled;
+    int ev = plane_step(p, &g->world, c, g->fuel > 0, dt);
+    if (ev == EV_CRASH) { KillPlayer(g, g->fuel <= 0 ? "OUT OF FUEL" : wasStalled ? "STALLED AND CRASHED" : "CRASHED"); return; }
     if (ev == EV_LAND) g->sfx |= SFX_LAND;
+    if (!p->grounded || p->speed > 1 || p->throttle > 0)
+        g->fuel = fmaxf(0, g->fuel - (0.3f + 0.7f * p->throttle) * 0.9f * dt);
+    if (p->grounded && p->speed < 5 && p->throttle < 0.05f) Service(g, dt);
 
     p->fireCd -= dt;
     p->bombCd -= dt;
@@ -193,13 +232,14 @@ static void UpdatePlayer(Game *g, Input in, float dt) {
     for (int k = 0; k < g->world.numTargets; k++)               /* flying into a building */
         if (InTarget(&g->targets[k], p->x, p->y, 8)) {
             DamageTarget(g, &g->targets[k], 6);
-            KillPlayer(g);
+            KillPlayer(g, "CRASHED");
             return;
         }
 }
 
 static void FollowCamera(Game *g, float dt) {
     const Plane *p = &g->player;
+    if (!p->alive) return;
     float tx = p->x - SCREEN_W * 0.5f + cosf(p->angle) * p->speed * 0.7f;   /* look ahead of the nose */
     float ty = p->y - VIEW_H * 0.45f;
     float k = clampf(4 * dt, 0, 1);
@@ -214,6 +254,8 @@ void game_new(Game *g, bool expert) {
     world_init(&g->world);
     g->expert = expert;
     g->rng = 2024;
+    g->lives = expert ? 3 : 4;
+    g->round = 1;
     ResetPlayer(g);
     SetupTargets(g);
 }
@@ -221,6 +263,24 @@ void game_new(Game *g, bool expert) {
 void game_update(Game *g, Input in, float dt) {
     g->time += dt;
     if (g->shake > 0) g->shake -= dt;
+    if (g->msgTimer > 0) g->msgTimer -= dt;
+    if (g->state == ST_DEAD && (g->stateTimer -= dt) <= 0) {
+        if (g->lives > 0) ResetPlayer(g);
+        else { g->state = ST_OVER; Say(g, "GAME OVER", 1e9f); }
+    }
+    if (g->targetsLeft == 0 && g->state != ST_OVER) {           /* round won: a breather, then they rebuild */
+        if (g->roundTimer <= 0) {
+            g->roundTimer = 4;
+            g->score += 500 * g->round;
+            g->sfx |= SFX_CLEAR;
+            char text[48];
+            snprintf(text, sizeof text, "ROUND %d CLEARED  +%d", g->round, 500 * g->round);
+            Say(g, text, 3.5f);
+        } else if ((g->roundTimer -= dt) <= 0) {
+            g->round++;
+            SetupTargets(g);
+        }
+    }
     UpdatePlayer(g, in, dt);
     UpdateTargets(g, dt);
     UpdateBullets(g, dt);

@@ -69,12 +69,14 @@ int main(int argc, char **argv) {
         Input in = ReadInput();
         if (shot) { dt = 1 / 60.0f; in = DemoInput(frame); }
         game_update(&game, in, dt);
+        game.sfx = 0;
+        if (game.state == ST_OVER && IsKeyPressed(KEY_ENTER)) game_new(&game, game.expert);
         Camera2D cam = FitCamera();
         BeginDrawing();
         ClearBackground(BLACK);
         BeginMode2D(cam);
         render_world(&game);
-        DrawRectangle(0, VIEW_H, SCREEN_W, HUD_H, (Color){ 30, 32, 40, 255 });
+        render_hud(&game, 0);
         EndMode2D();
         DrawBars(cam);
         EndDrawing();

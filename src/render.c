@@ -240,3 +240,90 @@ void render_world(const Game *g) {
         DrawBiplane(&g->player, (Color){ 232, 220, 190, 255 }, (Color){ 244, 238, 220, 255 }, (Color){ 46, 122, 130, 255 });
     DrawParticles(g);
 }
+
+/* ---------- the instrument strip ---------- */
+#define C_PANEL   (Color){ 30, 32, 42, 255 }
+#define C_PANEL_2 (Color){ 20, 22, 30, 255 }
+#define C_INK     (Color){ 232, 224, 204, 255 }
+#define C_DIM     (Color){ 132, 130, 138, 255 }
+#define C_TEAL    (Color){ 70, 170, 172, 255 }
+#define C_WARN    (Color){ 236, 110, 70, 255 }
+
+static void Gauge(const char *label, int row, float frac, Color col, bool warn, float time) {
+    int x = 22, y = VIEW_H + 12 + row * 23;
+    DrawText(label, x, y + 2, 10, C_DIM);
+    DrawRectangle(x + 58, y, 204, 14, C_PANEL_2);
+    if (warn && fmodf(time, 0.5f) < 0.25f) col = C_WARN;
+    DrawRectangle(x + 60, y + 2, (int)(200 * clampf(frac, 0, 1)), 10, col);
+}
+
+static void TextCentred(const char *text, int y, int size, Color col) {
+    int w = MeasureText(text, size);
+    DrawText(text, (SCREEN_W - w) / 2 + 2, y + 2, size, (Color){ 20, 18, 30, 180 });
+    DrawText(text, (SCREEN_W - w) / 2, y, size, col);
+}
+
+static void DrawMiniMap(const Game *g) {
+    const int x0 = 320, y0 = VIEW_H + 10, w = 640, h = 90;
+    const float sx = w / WORLD_W, sy = (h - 6) / (CEILING + 100);
+    DrawRectangle(x0, y0, w, h, C_PANEL_2);
+    for (int px = 0; px < w; px += 2) {
+        int gh = (int)(world_height(&g->world, px / sx) * sy) + 2;
+        DrawRectangle(x0 + px, y0 + h - gh, 2, gh, (Color){ 74, 92, 62, 255 });
+    }
+#define MX(wx) (x0 + (wx) * sx)
+#define MY(wy) (y0 + h - 2 - (wy) * sy)
+    DrawRectangle((int)MX(g->world.homeX - g->world.stripHalf), (int)MY(g->world.homeY) - 1, (int)(g->world.stripHalf * 2 * sx), 2, C_TEAL);
+    for (int i = 0; i < g->world.numTargets; i++) {
+        const Target *t = &g->targets[i];
+        if (t->alive) DrawRectangle((int)MX(t->x) - 2, (int)MY(t->y) - 4, 4, 4, (Color){ 224, 84, 76, 255 });
+    }
+    /* the part of the world on screen */
+    DrawRectangleLines((int)MX(g->camX), y0, (int)(SCREEN_W * sx), h, (Color){ 255, 255, 255, 50 });
+    const Plane *p = &g->player;
+    if (p->alive && fmodf(g->time, 0.4f) < 0.3f) DrawRectangle((int)MX(p->x) - 2, (int)MY(p->y) - 2, 5, 5, WHITE);
+#undef MX
+#undef MY
+    DrawRectangleLines(x0, y0, w, h, (Color){ 70, 72, 86, 255 });
+}
+
+void render_hud(const Game *g, int highScore) {
+    const Plane *p = &g->player;
+    DrawRectangle(0, VIEW_H, SCREEN_W, HUD_H, C_PANEL);
+    DrawRectangle(0, VIEW_H, SCREEN_W, 2, (Color){ 70, 72, 86, 255 });
+
+    Gauge("FUEL", 0, g->fuel / FUEL_MAX, (Color){ 226, 182, 84, 255 }, g->fuel < FUEL_MAX * 0.2f, g->time);
+    Gauge("AMMO", 1, g->ammo / (float)AMMO_MAX, C_INK, g->ammo == 0, g->time);
+    DrawText("BOMBS", 22, VIEW_H + 12 + 46 + 2, 10, C_DIM);
+    for (int i = 0; i < BOMBS_MAX; i++) {
+        Rectangle r = { 82 + i * 22, VIEW_H + 12 + 46 + 1, 16, 12 };
+        DrawRectangleRounded(r, 1, 5, i < g->bombsLeft ? (Color){ 224, 84, 76, 255 } : C_PANEL_2);
+    }
+    Gauge("SPEED", 3, p->speed / (V_MAX * 1.5f), C_TEAL, p->stalled, g->time);
+    DrawRectangle(82 + (int)(200 * 85 / (V_MAX * 1.5f)), VIEW_H + 12 + 69 - 2, 2, 18, C_WARN);     /* stall speed */
+
+    DrawMiniMap(g);
+
+    int x = 990;
+    DrawText("SCORE", x, VIEW_H + 14, 10, C_DIM);
+    DrawText(TextFormat("%06d", g->score), x, VIEW_H + 26, 30, C_INK);
+    DrawText(TextFormat("BEST %06d", highScore > g->score ? highScore : g->score), x, VIEW_H + 60, 10, C_DIM);
+    DrawText(TextFormat("ROUND %d   %s", g->round, g->expert ? "EXPERT" : "NOVICE"), x, VIEW_H + 76, 10, C_DIM);
+    DrawText("LIVES", x + 150, VIEW_H + 14, 10, C_DIM);
+    for (int i = 0; i < g->lives; i++) {                        /* little planes */
+        float lx = x + 152 + i * 26, ly = VIEW_H + 36;
+        DrawRectangleRec((Rectangle){ lx, ly, 18, 4 }, C_INK);
+        DrawRectangleRec((Rectangle){ lx + 7, ly - 5, 5, 14 }, C_TEAL);
+        DrawRectangleRec((Rectangle){ lx, ly - 4, 3, 5 }, C_TEAL);
+    }
+    DrawText("ARMOUR", x + 150, VIEW_H + 60, 10, C_DIM);
+    for (int i = 0; i < game_max_hp(g); i++)
+        DrawRectangle(x + 152 + i * 14, VIEW_H + 74, 10, 10, i < p->hp ? C_TEAL : C_PANEL_2);
+
+    /* words over the view */
+    if (g->msgTimer > 0) TextCentred(g->msg, 150, 40, C_INK);
+    if (p->alive && p->stalled && fmodf(g->time, 0.3f) < 0.18f) TextCentred("STALL", 210, 30, C_WARN);
+    else if (p->alive && g->fuel <= 0 && !p->grounded) TextCentred("NO FUEL", 210, 30, C_WARN);
+    if (p->alive && p->grounded && g->time < 12 && g->round == 1 && g->score == 0)
+        TextCentred("X to open the throttle, then  ,  to lift the nose", 250, 20, C_INK);
+}

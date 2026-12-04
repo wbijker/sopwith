@@ -78,6 +78,7 @@ typedef struct {
 #define MAX_PARTS   600
 #define AMMO_MAX    240
 #define BOMBS_MAX   5
+#define FUEL_MAX    100.0f
 
 typedef struct { float x, y, vx, vy, life; bool live, hostile; } Bullet;
 typedef struct { float x, y, vx, vy; bool live; } Bomb;
@@ -88,6 +89,8 @@ typedef struct { float x, y, vx, vy, life, span, size; int kind; } Particle;
 enum { SFX_GUN = 1, SFX_DROP = 2, SFX_BOOM = 4, SFX_HIT = 8, SFX_LAND = 16, SFX_CLEAR = 32, SFX_SHELL = 64 };
 
 /* ---------- the game ---------- */
+enum { ST_PLAY, ST_DEAD, ST_OVER };
+
 typedef struct {
     World world;
     Plane player;
@@ -99,6 +102,13 @@ typedef struct {
     Particle parts[MAX_PARTS];
     int      nextPart;
     int      ammo, bombsLeft, score;
+    float    fuel;
+    int      lives, round;
+    int      state;                     /* ST_... */
+    float    stateTimer;                /* counts down to the respawn after a death */
+    float    roundTimer;                /* counts down to the next round once every target is gone */
+    char     msg[48];                   /* banner across the view */
+    float    msgTimer;
     float    shake;                     /* screen shake after a blast, fading */
     unsigned sfx, rng;
     float camX, camY;                   /* world position of the view's bottom-left corner */
@@ -107,9 +117,11 @@ typedef struct {
 
 void game_new(Game *g, bool expert);
 void game_update(Game *g, Input in, float dt);
+int  game_max_hp(const Game *g);
 void game_explode(Game *g, float x, float y, float size);
 
 /* ---------- drawing ---------- */
 void render_world(const Game *g);
+void render_hud(const Game *g, int highScore);
 
 #endif
