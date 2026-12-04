@@ -72,7 +72,7 @@ static Input ReadInput(void) {
    height over the ground, and shoot and bomb along the way */
 static Input DemoInput(int frame) {
     Input in = { 0 };
-    const Plane *p = &game.player;
+    const Plane *p = &game.pilots[0].plane;
     in.throttle = 1;
     if (p->grounded) { in.pitch = 1; return in; }
     float want = world_height(&game.world, p->x + 150) + 170;
@@ -97,7 +97,7 @@ int main(int argc, char **argv) {
     if (iconMode) { render_icon(argv[2]); CloseWindow(); return 0; }
     if (!shot) sound_init();
     LoadBest();
-    game_new(&game);
+    game_new(&game, 1);
     if (shot && shotFrames > 5) screen = SCR_PLAY;      /* five frames or fewer pictures the menu */
     int frame = 0;
     bool quit = false;
@@ -111,21 +111,23 @@ int main(int argc, char **argv) {
             game.time += dt;
             game.camX = (WORLD_W - SCREEN_W) * (0.5f - 0.5f * cosf(game.time * 0.05f));
             game.camY = 0;
-            if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) { game_new(&game); screen = SCR_PLAY; paused = false; }
+            if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) { game_new(&game, 1); screen = SCR_PLAY; paused = false; }
             if (IsKeyPressed(KEY_ESCAPE)) quit = true;
         } else {
             if (IsKeyPressed(KEY_P) && game.state != ST_OVER) paused = !paused;
-            if (IsKeyPressed(KEY_ESCAPE)) { NoteScore(); game_new(&game); screen = SCR_MENU; }
+            if (IsKeyPressed(KEY_ESCAPE)) { NoteScore(); game_new(&game, 1); screen = SCR_MENU; }
             else if (game.state == ST_OVER) {
                 NoteScore();
-                if (IsKeyPressed(KEY_ENTER)) game_new(&game);
+                if (IsKeyPressed(KEY_ENTER)) game_new(&game, 1);
             } else if (!paused) {
                 Input in = ReadInput();
                 if (shot) { dt = 1 / 60.0f; in = DemoInput(frame); }
-                game_update(&game, in, dt);
+                Input ins[MAX_PILOTS] = { in };
+                game_update(&game, ins, dt);
+                game_camera(&game, 0, dt);
             }
         }
-        sound_frame(&game, screen == SCR_PLAY && !paused && game.state != ST_OVER);
+        sound_frame(&game, 0, screen == SCR_PLAY && !paused && game.state != ST_OVER);
         game.sfx = 0;
 
         Camera2D cam = FitCamera();
@@ -135,7 +137,7 @@ int main(int argc, char **argv) {
         render_world(&game);
         if (screen == SCR_MENU) render_menu(best);
         else {
-            render_hud(&game, best);
+            render_hud(&game, 0, best);
             if (game.state == ST_OVER) render_overlay("GAME OVER", TextFormat("score %d    Enter to fly again, Esc for the menu", game.score));
             else if (paused) render_overlay("PAUSED", "P to carry on, Esc for the menu");
         }

@@ -80,7 +80,7 @@ void sound_toggle(void) {
 }
 
 /* Once a frame: play what the simulation asked for and keep the engine note in step with the plane. */
-void sound_frame(const Game *g, bool flying) {
+void sound_frame(const Game *g, int me, bool flying) {
     if (!ready || !on) return;
     static const struct { unsigned bit; int which; } map[] = {
         { SFX_GUN, S_GUN }, { SFX_DROP, S_DROP }, { SFX_BOOM, S_BOOM }, { SFX_HIT, S_HIT },
@@ -89,8 +89,8 @@ void sound_frame(const Game *g, bool flying) {
     for (int i = 0; i < 7; i++)
         if (g->sfx & map[i].bit) PlaySound(sounds[map[i].which]);
 
-    const Plane *p = &g->player;
-    bool running = flying && p->alive && g->fuel > 0;
+    const Plane *p = &g->pilots[me].plane;
+    bool running = flying && p->alive && g->pilots[me].fuel > 0;
     if (!running) { StopSound(sounds[S_ENGINE]); return; }
     if (!IsSoundPlaying(sounds[S_ENGINE])) PlaySound(sounds[S_ENGINE]);
     SetSoundPitch(sounds[S_ENGINE], 0.55f + p->throttle * 0.45f + p->speed / V_MAX * 0.3f);

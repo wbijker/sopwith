@@ -90,11 +90,30 @@ typedef struct { float x, y, vx, vy, life, span, size; int kind; } Particle;
 enum { SFX_GUN = 1, SFX_DROP = 2, SFX_BOOM = 4, SFX_HIT = 8, SFX_LAND = 16, SFX_CLEAR = 32, SFX_SHELL = 64 };
 
 /* ---------- the game ---------- */
-enum { ST_PLAY, ST_DEAD, ST_OVER };
+enum { ST_PLAY, ST_OVER };
+#define MAX_PILOTS 2                    /* one flying alone, or two over the network on the same side */
 
+/* A player: their plane and everything that belongs to them alone. */
+typedef struct {
+    Plane plane;
+    bool  active;                       /* taking part in this game */
+    int   ammo, bombsLeft, lives;
+    float fuel;
+    bool  autopilot;                    /* H: the plane flies itself home and lands */
+    float apDir;                        /* which way the autopilot is making its approach, +1 or -1 */
+    bool  apOut;                        /* it is flying out to the right first, to come back in lower */
+    float deadTimer;                    /* counts down to the respawn after a death */
+    char  msg[48];                      /* banner across this player's view */
+    float msgTimer;
+} Pilot;
+
+/* Everything from `pilots` up to `camX` is the state of play. In a network game the host owns it
+   and sends it whole to the other player many times a second; the landscape before it is the same
+   on both machines and the camera after it is each player's own. */
 typedef struct {
     World world;
-    Plane player;
+    Pilot pilots[MAX_PILOTS];
+    int   numPilots;
     Plane enemies[MAX_ENEMIES];
     int   numEnemies;
     Target   targets[MAX_TARGETS];
@@ -103,25 +122,20 @@ typedef struct {
     Bomb     bombs[MAX_BOMBS];
     Particle parts[MAX_PARTS];
     int      nextPart;
-    int      ammo, bombsLeft, score;
-    float    fuel;
-    bool     autopilot;                 /* H: the plane flies itself home and lands */
-    float    apDir;                     /* which way the autopilot is making its approach, +1 or -1 */
-    bool     apOut;                     /* it is flying out to the right first, to come back in lower */
-    int      lives, round;
+    int      score, round;
     int      state;                     /* ST_... */
-    float    stateTimer;                /* counts down to the respawn after a death */
     float    roundTimer;                /* counts down to the next round once every target is gone */
-    char     msg[48];                   /* banner across the view */
-    float    msgTimer;
     float    shake;                     /* screen shake after a blast, fading */
     unsigned sfx, rng;
-    float camX, camY;                   /* world position of the view's bottom-left corner */
     float time;
+    float camX, camY;                   /* world position of the view's bottom-left corner */
 } Game;
 
-void game_new(Game *g);
-void game_update(Game *g, Input in, float dt);
+void game_new(Game *g, int pilots);
+void game_update(Game *g, const Input in[MAX_PILOTS], float dt);
+void game_camera(Game *g, int me, float dt);                    /* follow pilot `me` */
+void game_drop_pilot(Game *g, int who);                         /* they have left the game */
+const Plane *game_nearest_pilot(const Game *g, float x, float y);
 float game_rnd(Game *g);
 void game_fire_gun(Game *g, const Plane *p, bool hostile);
 int  game_max_hp(const Game *g);
@@ -134,7 +148,7 @@ void enemy_kill(Game *g, Plane *e, bool byPlayer);
 
 /* ---------- drawing ---------- */
 void render_world(const Game *g);
-void render_hud(const Game *g, int highScore);
+void render_hud(const Game *g, int me, int highScore);
 void render_menu(int best);
 void render_icon(const char *path);
 void render_overlay(const char *title, const char *hint);
@@ -144,7 +158,7 @@ void sound_init(void);
 void sound_close(void);
 void sound_toggle(void);
 bool sound_on(void);
-void sound_frame(const Game *g, bool flying);
+void sound_frame(const Game *g, int me, bool flying);
 
 int selftest(void);
 

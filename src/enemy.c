@@ -49,7 +49,7 @@ void enemy_kill(Game *g, Plane *e, bool byPlayer) {
 
 static PlaneCtl Think(Game *g, Plane *e, int index, float dt) {
     const World *w = &g->world;
-    const Plane *pl = &g->player;
+    const Plane *pl = game_nearest_pilot(g, e->x, e->y);
     float skill = Skill(g);
     float dx = pl->x - e->x, dy = pl->y - e->y, dist = hypotf(dx, dy);
     float sight = 1000 + 80 * (g->round - 1);

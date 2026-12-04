@@ -44,57 +44,79 @@ void game_fire_gun(Game *g, const Plane *p, bool hostile) {
     g->sfx |= SFX_GUN;
 }
 
-static void Say(Game *g, const char *text, float secs) {
-    snprintf(g->msg, sizeof g->msg, "%s", text);
-    g->msgTimer = secs;
+static void Say(Pilot *pl, const char *text, float secs) {
+    snprintf(pl->msg, sizeof pl->msg, "%s", text);
+    pl->msgTimer = secs;
+}
+static void SayAll(Game *g, const char *text, float secs) {
+    for (int i = 0; i < MAX_PILOTS; i++) Say(&g->pilots[i], text, secs);
 }
 
-/* ---------- the player ---------- */
+/* ---------- the players ---------- */
 int game_max_hp(const Game *g) { (void)g; return 3; }            /* bullet hits a plane can take */
 
-/* Put the player's plane back on the runway, engine idling, facing the enemy, fully loaded. */
-static void ResetPlayer(Game *g) {
-    Plane *p = &g->player;
+/* The nearest player still flying: what the enemy's pilots and gunners go for. With nobody
+   alive it is the first player's wreck, which they ignore. */
+const Plane *game_nearest_pilot(const Game *g, float x, float y) {
+    const Plane *best = &g->pilots[0].plane;
+    float bestD = 1e30f;
+    for (int i = 0; i < MAX_PILOTS; i++) {
+        const Plane *p = &g->pilots[i].plane;
+        float d = hypotf(p->x - x, p->y - y);
+        if (g->pilots[i].active && p->alive && d < bestD) { best = p; bestD = d; }
+    }
+    return best;
+}
+
+/* Put a player's plane back on the runway, engine idling, facing the enemy, fully loaded. */
+static void ResetPilot(Game *g, Pilot *pl) {
+    Plane *p = &pl->plane;
     memset(p, 0, sizeof *p);
     p->alive = true;
     p->grounded = true;
-    p->x = g->world.homeX - g->world.stripHalf + 60;
+    p->x = g->world.homeX - g->world.stripHalf + 60 + 80 * (int)(pl - g->pilots);     /* nose to tail */
     p->y = g->world.homeY + WHEEL;
     p->hp = game_max_hp(g);
-    g->ammo = AMMO_MAX;
-    g->bombsLeft = BOMBS_MAX;
-    g->fuel = FUEL_MAX;
-    g->state = ST_PLAY;
-    g->autopilot = false;
-    for (int i = 0; i < MAX_BULLETS; i++) if (g->bullets[i].hostile) g->bullets[i].live = false;
+    pl->ammo = AMMO_MAX;
+    pl->bombsLeft = BOMBS_MAX;
+    pl->fuel = FUEL_MAX;
+    pl->autopilot = false;
+    /* flying alone, the sky is swept of enemy shot for a fresh start */
+    if (g->numPilots == 1)
+        for (int i = 0; i < MAX_BULLETS; i++) if (g->bullets[i].hostile) g->bullets[i].live = false;
 }
 
-static void KillPlayer(Game *g, const char *why) {
-    Plane *p = &g->player;
+static void KillPilot(Game *g, Pilot *pl, const char *why) {
+    Plane *p = &pl->plane;
     if (!p->alive) return;
     game_explode(g, p->x, p->y, 1.3f);
     p->alive = false;
-    g->lives--;
-    g->state = ST_DEAD;
-    g->stateTimer = 2.5f;
-    Say(g, why, 2.5f);
+    pl->lives--;
+    pl->autopilot = false;
+    pl->deadTimer = 2.5f;
+    Say(pl, why, 2.5f);
+}
+
+void game_drop_pilot(Game *g, int who) {
+    g->pilots[who].active = false;
+    g->pilots[who].plane.alive = false;
 }
 
 /* Standing on the home strip, the ground crew refuels, rearms and patches the plane up. */
-static void Service(Game *g, float dt) {
-    Plane *p = &g->player;
-    bool full = g->fuel >= FUEL_MAX && g->ammo >= AMMO_MAX && g->bombsLeft >= BOMBS_MAX && p->hp >= game_max_hp(g);
+static void Service(Game *g, Pilot *pl, float dt) {
+    Plane *p = &pl->plane;
+    bool full = pl->fuel >= FUEL_MAX && pl->ammo >= AMMO_MAX && pl->bombsLeft >= BOMBS_MAX && p->hp >= game_max_hp(g);
     if (full) return;
-    g->fuel = fminf(FUEL_MAX, g->fuel + 45 * dt);
+    pl->fuel = fminf(FUEL_MAX, pl->fuel + 45 * dt);
     p->bombCd -= dt;                    /* reused as the loading clock while parked */
     if (p->bombCd <= 0) {
         p->bombCd = 0.3f;
-        if (g->ammo < AMMO_MAX) g->ammo = g->ammo + 30 > AMMO_MAX ? AMMO_MAX : g->ammo + 30;
-        if (g->bombsLeft < BOMBS_MAX) g->bombsLeft++;
+        if (pl->ammo < AMMO_MAX) pl->ammo = pl->ammo + 30 > AMMO_MAX ? AMMO_MAX : pl->ammo + 30;
+        if (pl->bombsLeft < BOMBS_MAX) pl->bombsLeft++;
         if (p->hp < game_max_hp(g)) p->hp++;
     }
-    if (g->fuel >= FUEL_MAX && g->ammo >= AMMO_MAX && g->bombsLeft >= BOMBS_MAX && p->hp >= game_max_hp(g))
-        Say(g, "REFUELLED AND REARMED", 1.6f);
+    if (pl->fuel >= FUEL_MAX && pl->ammo >= AMMO_MAX && pl->bombsLeft >= BOMBS_MAX && p->hp >= game_max_hp(g))
+        Say(pl, "REFUELLED AND REARMED", 1.6f);
 }
 
 /* ---------- targets ---------- */
@@ -127,10 +149,10 @@ static void DamageTarget(Game *g, Target *t, int dmg) {
     game_explode(g, t->x, t->y + targetH[t->kind] * 0.5f, t->kind == T_DEPOT ? 2.0f : t->kind == T_FACTORY ? 1.7f : 1.2f);
 }
 
-/* A tank tracks the player with its gun and lobs a shell whenever they stray into range. */
+/* A tank tracks the nearest player with its gun and lobs a shell whenever they stray into range. */
 static void TankGun(Game *g, Target *t, float dt) {
-    const Plane *p = &g->player;
     float gx = t->x, gy = t->y + targetH[T_TANK] - 5;
+    const Plane *p = game_nearest_pilot(g, gx, gy);
     float dx = p->x - gx, dy = p->y - gy, dist = hypotf(dx, dy);
     const float range = 560;
     const float shellV = 330;
@@ -179,12 +201,14 @@ static void UpdateBullets(Game *g, float dt) {
             continue;
         }
         if (b->hostile) {
-            Plane *p = &g->player;
-            if (p->alive && hypotf(b->x - p->x, b->y - p->y) < 14) {
-                b->live = false;
-                for (int n = 0; n < 4; n++) Emit(g, P_SPARK, b->x, b->y, Rnd2(g) * 90, Rnd2(g) * 90, 0.3f, 2);
-                g->sfx |= SFX_HIT;
-                if (--p->hp <= 0) KillPlayer(g, "SHOT DOWN");
+            for (int k = 0; k < MAX_PILOTS && b->live; k++) {
+                Plane *p = &g->pilots[k].plane;
+                if (p->alive && hypotf(b->x - p->x, b->y - p->y) < 14) {
+                    b->live = false;
+                    for (int n = 0; n < 4; n++) Emit(g, P_SPARK, b->x, b->y, Rnd2(g) * 90, Rnd2(g) * 90, 0.3f, 2);
+                    g->sfx |= SFX_HIT;
+                    if (--p->hp <= 0) KillPilot(g, &g->pilots[k], "SHOT DOWN");
+                }
             }
             continue;
         }
@@ -216,8 +240,10 @@ static void Blast(Game *g, float x, float y) {
     }
     for (int k = 0; k < g->numEnemies; k++)
         if (g->enemies[k].alive && hypotf(g->enemies[k].x - x, g->enemies[k].y - y) < BLAST_R + 10) enemy_kill(g, &g->enemies[k], true);
-    Plane *p = &g->player;
-    if (p->alive && hypotf(p->x - x, p->y - y) < BLAST_R + 6) KillPlayer(g, "CAUGHT IN THE BLAST");    /* too low, too slow */
+    for (int k = 0; k < MAX_PILOTS; k++) {                      /* too low, too slow: anyone's bomb will do it */
+        Plane *p = &g->pilots[k].plane;
+        if (p->alive && hypotf(p->x - x, p->y - y) < BLAST_R + 6) KillPilot(g, &g->pilots[k], "CAUGHT IN THE BLAST");
+    }
 }
 
 static void UpdateBombs(Game *g, float dt) {
@@ -251,41 +277,41 @@ static void UpdateParticles(Game *g, float dt) {
    hill hard against the left end of the strip, so unless the plane is already low on that side
    it lands from the right: if it is too high, too fast or on the wrong side it first flies out
    to the right, turns round over the top and comes back in. */
-static PlaneCtl Autopilot(Game *g, float dt) {
-    Plane *p = &g->player;
+static PlaneCtl Autopilot(Game *g, Pilot *pl, float dt) {
+    Plane *p = &pl->plane;
     const World *w = &g->world;
     PlaneCtl c = { 0 };
     if (p->grounded) {
         p->throttle = 0;
-        if (p->speed < 1) g->autopilot = false;
+        if (p->speed < 1) pl->autopilot = false;
         return c;
     }
     float level = w->homeY + WHEEL, dir, alt, want;
     const float look = 110;
-    if (g->apDir == 0) {                                        /* just switched on: pick an approach */
-        g->apDir = p->x < w->homeX - w->stripHalf ? 1 : -1;
-        g->apOut = false;
+    if (pl->apDir == 0) {                                        /* just switched on: pick an approach */
+        pl->apDir = p->x < w->homeX - w->stripHalf ? 1 : -1;
+        pl->apOut = false;
     }
-    float touchX = w->homeX - g->apDir * (w->stripHalf - 70);
-    float dist = (touchX - p->x) * g->apDir;                    /* still to go before the wheels should touch */
-    if (!g->apOut) {
+    float touchX = w->homeX - pl->apDir * (w->stripHalf - 70);
+    float dist = (touchX - p->x) * pl->apDir;                    /* still to go before the wheels should touch */
+    if (!pl->apOut) {
         bool tooHigh = dist < 1400 && p->y - level > fmaxf(dist, 0) * 0.30f + 40;
         bool tooFast = dist < 200 && p->speed > 185;
         bool past = dist < -(2 * w->stripHalf - 130);
-        if (tooHigh || tooFast || past) g->apOut = true;
+        if (tooHigh || tooFast || past) pl->apOut = true;
     }
-    if (g->apOut && p->x > w->homeX + w->stripHalf + 1200) {    /* far enough out: turn back and land leftwards */
-        g->apOut = false;
-        g->apDir = -1;
+    if (pl->apOut && p->x > w->homeX + w->stripHalf + 1200) {    /* far enough out: turn back and land leftwards */
+        pl->apOut = false;
+        pl->apDir = -1;
         touchX = w->homeX + w->stripHalf - 70;
         dist = p->x - touchX;
     }
-    if (g->apOut) {
+    if (pl->apOut) {
         dir = 1;
         alt = fmaxf(level + 190, fmaxf(world_height(w, p->x + look), world_height(w, p->x + 50)) + 80);
         want = 0.9f;
     } else {
-        dir = g->apDir;
+        dir = pl->apDir;
         float aimD = dist - look;
         alt = level + (aimD > 0 ? fminf(aimD * 0.16f, 380) : -8);
         if (aimD > 80) alt = fmaxf(alt, fmaxf(world_height(w, p->x + dir * look), world_height(w, p->x + dir * 50)) + 75);
@@ -303,36 +329,41 @@ static PlaneCtl Autopilot(Game *g, float dt) {
     return c;
 }
 
-/* ---------- one step of the player ---------- */
-static void UpdatePlayer(Game *g, Input in, float dt) {
-    Plane *p = &g->player;
-    if (!p->alive) return;
+/* ---------- one step of a player ---------- */
+static void UpdatePilot(Game *g, Pilot *pl, Input in, float dt) {
+    Plane *p = &pl->plane;
+    if (pl->msgTimer > 0) pl->msgTimer -= dt;
+    if (!pl->active) return;
+    if (!p->alive) {                    /* shot down: back on the runway after a pause, if there is a life left */
+        if (pl->lives > 0 && g->state == ST_PLAY && (pl->deadTimer -= dt) <= 0) ResetPilot(g, pl);
+        return;
+    }
     PlaneCtl c = { in.pitch, in.throttle, in.flip };
-    if (in.home) { g->autopilot = !g->autopilot; g->apDir = 0; }
-    if (in.pitch != 0 || in.throttle != 0 || in.flip) g->autopilot = false;     /* touching the controls takes over */
-    if (g->autopilot) c = Autopilot(g, dt);
+    if (in.home) { pl->autopilot = !pl->autopilot; pl->apDir = 0; }
+    if (in.pitch != 0 || in.throttle != 0 || in.flip) pl->autopilot = false;     /* touching the controls takes over */
+    if (pl->autopilot) c = Autopilot(g, pl, dt);
     bool wasStalled = p->stalled;
-    int ev = plane_step(p, &g->world, c, g->fuel > 0, dt);
-    if (ev == EV_CRASH) { KillPlayer(g, g->fuel <= 0 ? "OUT OF FUEL" : wasStalled ? "STALLED AND CRASHED" : "CRASHED"); return; }
+    int ev = plane_step(p, &g->world, c, pl->fuel > 0, dt);
+    if (ev == EV_CRASH) { KillPilot(g, pl, pl->fuel <= 0 ? "OUT OF FUEL" : wasStalled ? "STALLED AND CRASHED" : "CRASHED"); return; }
     if (ev == EV_LAND) g->sfx |= SFX_LAND;
     if (!p->grounded || p->speed > 1 || p->throttle > 0)
-        g->fuel = fmaxf(0, g->fuel - (0.3f + 0.7f * p->throttle) * 0.9f * dt);
-    if (p->grounded && p->speed < 5 && p->throttle < 0.05f) Service(g, dt);
+        pl->fuel = fmaxf(0, pl->fuel - (0.3f + 0.7f * p->throttle) * 0.9f * dt);
+    if (p->grounded && p->speed < 5 && p->throttle < 0.05f) Service(g, pl, dt);
 
     p->fireCd -= dt;
     p->bombCd -= dt;
-    if (in.fire && p->fireCd <= 0 && g->ammo > 0) {
+    if (in.fire && p->fireCd <= 0 && pl->ammo > 0) {
         game_fire_gun(g, p, false);
-        g->ammo--;
+        pl->ammo--;
         p->fireCd = 0.1f;
     }
-    if (in.bomb && p->bombCd <= 0 && g->bombsLeft > 0 && !p->grounded) {
+    if (in.bomb && p->bombCd <= 0 && pl->bombsLeft > 0 && !p->grounded) {
         for (int i = 0; i < MAX_BOMBS; i++)
             if (!g->bombs[i].live) {
                 float up = p->flipped ? -1 : 1;                 /* bombs leave from the belly */
                 g->bombs[i] = (Bomb){ p->x + sinf(p->angle) * 12 * up, p->y - cosf(p->angle) * 12 * up,
                                       cosf(p->angle) * p->speed, sinf(p->angle) * p->speed, true };
-                g->bombsLeft--;
+                pl->bombsLeft--;
                 p->bombCd = 0.4f;
                 g->sfx |= SFX_DROP;
                 break;
@@ -342,14 +373,14 @@ static void UpdatePlayer(Game *g, Input in, float dt) {
         Plane *e = &g->enemies[k];
         if (e->alive && hypotf(e->x - p->x, e->y - p->y) < 22) {
             enemy_kill(g, e, true);
-            KillPlayer(g, "COLLISION");
+            KillPilot(g, pl, "COLLISION");
             return;
         }
     }
     for (int k = 0; k < g->world.numTargets; k++)               /* flying into a building */
         if (InTarget(&g->targets[k], p->x, p->y, 8)) {
             DamageTarget(g, &g->targets[k], 6);
-            KillPlayer(g, "CRASHED");
+            KillPilot(g, pl, "CRASHED");
             return;
         }
 }
@@ -360,10 +391,11 @@ static void TrailSmoke(Game *g, const Plane *p, bool hurt, float dt) {
         Emit(g, P_SMOKE, p->x - cosf(p->angle) * 14, p->y - sinf(p->angle) * 14, Rnd2(g) * 8, 6, 0.9f, 4.5f);
 }
 
-static void FollowCamera(Game *g, float dt) {
-    const Plane *p = &g->player;
+/* Each player's view follows their own plane, looking a little ahead of the nose. */
+void game_camera(Game *g, int me, float dt) {
+    const Plane *p = &g->pilots[me].plane;
     if (!p->alive) return;
-    float tx = p->x - SCREEN_W * 0.5f + cosf(p->angle) * p->speed * 0.7f;   /* look ahead of the nose */
+    float tx = p->x - SCREEN_W * 0.5f + cosf(p->angle) * p->speed * 0.7f;
     float ty = p->y - VIEW_H * 0.45f;
     float k = clampf(4 * dt, 0, 1);
     g->camX += (tx - g->camX) * k;
@@ -372,25 +404,31 @@ static void FollowCamera(Game *g, float dt) {
     g->camY = clampf(g->camY, 0, CEILING + 120 - VIEW_H);
 }
 
-void game_new(Game *g) {
+void game_new(Game *g, int pilots) {
     memset(g, 0, sizeof *g);
     world_init(&g->world);
     g->rng = 2024;
-    g->lives = 3;
     g->round = 1;
-    ResetPlayer(g);
+    g->numPilots = pilots;
+    for (int i = 0; i < pilots; i++) {
+        g->pilots[i].active = true;
+        g->pilots[i].lives = 3;
+        ResetPilot(g, &g->pilots[i]);
+    }
     SetupTargets(g);
     enemies_setup(g);
 }
 
-void game_update(Game *g, Input in, float dt) {
+void game_update(Game *g, const Input in[MAX_PILOTS], float dt) {
     g->time += dt;
     if (g->shake > 0) g->shake -= dt;
-    if (g->msgTimer > 0) g->msgTimer -= dt;
-    if (g->state == ST_DEAD && (g->stateTimer -= dt) <= 0) {
-        if (g->lives > 0) ResetPlayer(g);
-        else { g->state = ST_OVER; Say(g, "GAME OVER", 1e9f); }
+    /* the game is over once nobody still in it has a plane or a life left */
+    bool anyLeft = false;
+    for (int i = 0; i < MAX_PILOTS; i++) {
+        const Pilot *pl = &g->pilots[i];
+        if (pl->active && (pl->plane.alive || pl->lives > 0 || pl->deadTimer > 0)) anyLeft = true;
     }
+    if (!anyLeft && g->state == ST_PLAY) { g->state = ST_OVER; SayAll(g, "GAME OVER", 1e9f); }
     if (g->targetsLeft == 0 && g->state != ST_OVER) {           /* round won: a breather, then they rebuild */
         if (g->roundTimer <= 0) {
             g->roundTimer = 4;
@@ -398,20 +436,23 @@ void game_update(Game *g, Input in, float dt) {
             g->sfx |= SFX_CLEAR;
             char text[48];
             snprintf(text, sizeof text, "ROUND %d CLEARED  +%d", g->round, 500 * g->round);
-            Say(g, text, 3.5f);
+            SayAll(g, text, 3.5f);
         } else if ((g->roundTimer -= dt) <= 0) {
             g->round++;
             SetupTargets(g);
             enemies_setup(g);
         }
     }
-    UpdatePlayer(g, in, dt);
+    for (int i = 0; i < MAX_PILOTS; i++) {
+        Pilot *pl = &g->pilots[i];
+        if (!pl->plane.alive && pl->deadTimer > 0 && pl->lives == 0) pl->deadTimer -= dt;     /* the last wreck burns out */
+        UpdatePilot(g, pl, in[i], dt);
+        TrailSmoke(g, &pl->plane, pl->plane.hp * 2 <= game_max_hp(g), dt);
+    }
     enemies_update(g, dt);
-    TrailSmoke(g, &g->player, g->player.hp * 2 <= game_max_hp(g), dt);
     for (int i = 0; i < g->numEnemies; i++) TrailSmoke(g, &g->enemies[i], g->enemies[i].hp < 2, dt);
     UpdateTargets(g, dt);
     UpdateBullets(g, dt);
     UpdateBombs(g, dt);
     UpdateParticles(g, dt);
-    FollowCamera(g, dt);
 }

@@ -8,17 +8,22 @@
 static Game g;
 static int fails;
 #define DT (1 / 60.0f)
+#define ME g.pilots[0]
+static void Step(Input in) {            /* one frame with only the first player at the controls */
+    Input ins[MAX_PILOTS] = { in };
+    game_update(&g, ins, DT);
+}
 #define CHECK(cond, ...) do { if (!(cond)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static void TestEnemiesStayAirborne(void) {
-    game_new(&g);
+    game_new(&g, 1);
     g.round = 5;
     enemies_setup(&g);
     int lost = 0;
     for (int f = 0; f < 60 * 180; f++) {
         bool was[MAX_ENEMIES];
         for (int i = 0; i < g.numEnemies; i++) was[i] = g.enemies[i].alive;
-        game_update(&g, (Input){ 0 }, DT);
+        Step((Input){ 0 });
         for (int i = 0; i < g.numEnemies; i++) lost += was[i] && !g.enemies[i].alive;
     }
     CHECK(lost == 0, "%d patrolling enemies flew into the ground", lost);
@@ -32,9 +37,9 @@ static void TestAutopilot(void) {
         { 9400, 500, 0, 250 }, { 1300, 200, 1.2f, 180 }, { 560, 60, 0, 130 },  { 5000, 300, -0.5f, 250 },
     };
     for (int i = 0; i < (int)(sizeof starts / sizeof starts[0]); i++) {
-        game_new(&g);
+        game_new(&g, 1);
         g.numEnemies = 0;
-        Plane *p = &g.player;
+        Plane *p = &ME.plane;
         p->grounded = false;
         p->x = starts[i][0];
         p->y = world_height(&g.world, p->x) + starts[i][1];
@@ -42,26 +47,26 @@ static void TestAutopilot(void) {
         p->flipped = cosf(p->angle) < 0;
         p->speed = starts[i][3];
         p->throttle = 0.8f;
-        int lives = g.lives, f;
+        int lives = ME.lives, f;
         for (f = 0; f < 60 * 120; f++) {
-            g.fuel = FUEL_MAX;
-            game_update(&g, (Input){ .home = f == 0 }, DT);
-            if (g.lives < lives || (p->grounded && p->speed < 1)) break;
+            ME.fuel = FUEL_MAX;
+            Step((Input){ .home = f == 0 });
+            if (ME.lives < lives || (p->grounded && p->speed < 1)) break;
         }
-        CHECK(g.lives == lives && p->grounded && p->speed < 1, "autopilot case %d: %s at x=%.0f after %.1fs",
-              i, g.lives < lives ? g.msg : "never landed", p->x, f / 60.0f);
+        CHECK(ME.lives == lives && p->grounded && p->speed < 1, "autopilot case %d: %s at x=%.0f after %.1fs",
+              i, ME.lives < lives ? ME.msg : "never landed", p->x, f / 60.0f);
     }
 }
 
 static void Run(Input in, float secs) {
-    for (int f = 0; f < (int)(secs * 60); f++) game_update(&g, in, DT);
+    for (int f = 0; f < (int)(secs * 60); f++) Step(in);
 }
 
 /* Start a quiet game with the player already in the air. */
 static Plane *Airborne(float x, float above, float angle, float speed) {
-    game_new(&g);
+    game_new(&g, 1);
     g.numEnemies = 0;
-    Plane *p = &g.player;
+    Plane *p = &ME.plane;
     p->grounded = false;
     p->x = x;
     p->y = world_height(&g.world, x) + above;
@@ -74,9 +79,9 @@ static Plane *Airborne(float x, float above, float angle, float speed) {
 
 static void TestFlying(void) {
     /* open the throttle, pull back, and the plane leaves the runway */
-    game_new(&g);
+    game_new(&g, 1);
     g.numEnemies = 0;
-    Plane *p = &g.player;
+    Plane *p = &ME.plane;
     Run((Input){ .throttle = 1 }, 1.5f);
     CHECK(p->grounded && p->speed > 100, "plane should be rolling down the runway (speed %.0f)", p->speed);
     Run((Input){ .throttle = 1, .pitch = 1 }, 0.25f);
@@ -88,7 +93,7 @@ static void TestFlying(void) {
     float top = p->y;
     bool stalled = false, recovered = false;
     for (int f = 0; f < 60 * 4 && p->alive; f++) {
-        game_update(&g, (Input){ 0 }, DT);
+        Step((Input){ 0 });
         if (p->y > top) top = p->y;
         if (p->stalled) stalled = true;
         if (stalled && !p->stalled && !recovered) { recovered = true; CHECK(top - p->y > 60, "a stall should cost height (lost %.0f)", top - p->y); }
@@ -97,16 +102,16 @@ static void TestFlying(void) {
 
     /* the same stall close to the ground is a crash */
     p = Airborne(4000, 90, PI / 2, 95);
-    int lives = g.lives;
+    int lives = ME.lives;
     Run((Input){ 0 }, 4);
-    CHECK(g.lives == lives - 1, "a low stall should end in a crash");
+    CHECK(ME.lives == lives - 1, "a low stall should end in a crash");
 
     /* with the tank dry the engine stops and the plane comes down */
     p = Airborne(4000, 300, 0, 200);
-    g.fuel = 0;
-    lives = g.lives;
+    ME.fuel = 0;
+    lives = ME.lives;
     Run((Input){ 0 }, 20);
-    CHECK(g.lives == lives - 1, "running out of fuel should cost a life");
+    CHECK(ME.lives == lives - 1, "running out of fuel should cost a life");
 }
 
 static void TestLanding(void) {
@@ -114,46 +119,46 @@ static void TestLanding(void) {
     /* shallow, slow and level: down safely */
     Plane *p = Airborne(600, 0, -0.08f, 130);
     p->y = w->homeY + WHEEL + 6;
-    int lives = g.lives;
+    int lives = ME.lives;
     Run((Input){ .throttle = -1 }, 4);
-    CHECK(g.lives == lives && p->grounded && p->speed < 1, "a gentle approach should land and stop");
+    CHECK(ME.lives == lives && p->grounded && p->speed < 1, "a gentle approach should land and stop");
     /* then the ground crew fill it up */
-    g.fuel = 10; g.ammo = 0; g.bombsLeft = 0;
+    ME.fuel = 10; ME.ammo = 0; ME.bombsLeft = 0;
     Run((Input){ 0 }, 6);
-    CHECK(g.fuel >= FUEL_MAX && g.ammo == AMMO_MAX && g.bombsLeft == BOMBS_MAX, "parked at home should refuel and rearm");
+    CHECK(ME.fuel >= FUEL_MAX && ME.ammo == AMMO_MAX && ME.bombsLeft == BOMBS_MAX, "parked at home should refuel and rearm");
 
     /* too fast */
     p = Airborne(600, 0, -0.08f, 250);
     p->y = w->homeY + WHEEL + 6;
-    lives = g.lives;
+    lives = ME.lives;
     Run((Input){ 0 }, 1);
-    CHECK(g.lives == lives - 1, "landing too fast should crash");
+    CHECK(ME.lives == lives - 1, "landing too fast should crash");
     /* too steep */
     p = Airborne(600, 0, -0.7f, 130);
     p->y = w->homeY + WHEEL + 20;
-    lives = g.lives;
+    lives = ME.lives;
     Run((Input){ 0 }, 1);
-    CHECK(g.lives == lives - 1, "landing too steeply should crash");
+    CHECK(ME.lives == lives - 1, "landing too steeply should crash");
     /* upside down */
     p = Airborne(600, 0, -0.08f, 130);
     p->y = w->homeY + WHEEL + 6;
     p->flipped = true;
-    lives = g.lives;
+    lives = ME.lives;
     Run((Input){ 0 }, 1);
-    CHECK(g.lives == lives - 1, "landing upside down should crash");
+    CHECK(ME.lives == lives - 1, "landing upside down should crash");
     /* anywhere but the runway */
     p = Airborne(1900, 6, -0.08f, 130);
-    lives = g.lives;
+    lives = ME.lives;
     Run((Input){ 0 }, 1);
-    CHECK(g.lives == lives - 1, "landing off the runway should crash");
+    CHECK(ME.lives == lives - 1, "landing off the runway should crash");
 }
 
 static void TestWeapons(void) {
     /* a bomb keeps the plane's forward speed, so it lands well ahead of where it was let go */
     Plane *p = Airborne(4000, 500, 0, 220);
     float dropX = p->x;
-    game_update(&g, (Input){ .bomb = true }, DT);
-    CHECK(g.bombsLeft == BOMBS_MAX - 1 && g.bombs[0].live, "B should drop a bomb");
+    Step((Input){ .bomb = true });
+    CHECK(ME.bombsLeft == BOMBS_MAX - 1 && g.bombs[0].live, "B should drop a bomb");
     Run((Input){ 0 }, 0.5f);
     CHECK(g.bombs[0].x - dropX > 90, "a bomb should carry forward (moved %.0f)", g.bombs[0].x - dropX);
 
@@ -162,7 +167,7 @@ static void TestWeapons(void) {
     float fall = 200, lead = 220 * sqrtf(2 * fall / 320);
     p = Airborne(hut->x - lead - 220 * DT, 0, 0, 220);
     p->y = hut->y + fall + WHEEL;
-    game_update(&g, (Input){ .bomb = true, .pitch = 1 }, DT);
+    Step((Input){ .bomb = true, .pitch = 1 });
     Run((Input){ .pitch = 0.3f }, 2);
     CHECK(!hut->alive && g.score == targetScore[T_HUT], "a well-timed bomb should destroy the hut");
 
@@ -171,11 +176,11 @@ static void TestWeapons(void) {
     p = Airborne(depot->x - 150, 0, -PI / 4, 150);                  /* diving on it */
     p->y = depot->y + 12 + 150;
     Run((Input){ .fire = true }, 0.5f);
-    CHECK(!depot->alive && g.ammo < AMMO_MAX, "gunfire should destroy the fuel depot");
+    CHECK(!depot->alive && ME.ammo < AMMO_MAX, "gunfire should destroy the fuel depot");
 
     /* a shot that hits nothing keeps going until it leaves the world */
     p = Airborne(4000, 800, 0, 200);
-    game_update(&g, (Input){ .fire = true }, DT);
+    Step((Input){ .fire = true });
     int shot = -1;
     for (int i = 0; i < MAX_BULLETS; i++) if (g.bullets[i].live) shot = i;
     p->angle = PI;                                                  /* fly the other way, out of its path */
@@ -186,7 +191,7 @@ static void TestWeapons(void) {
     CHECK(shot >= 0 && !g.bullets[shot].live, "a bullet should stop once it is out of bounds");
 
     /* clearing every target ends the round and starts a harder one on the same ground */
-    game_new(&g);
+    game_new(&g, 1);
     for (int i = 0; i < g.world.numTargets; i++) g.targets[i].alive = false;
     g.targetsLeft = 0;
     Run((Input){ 0 }, 5);
@@ -204,7 +209,32 @@ static void TestWeapons(void) {
     }
 }
 
+/* Two players share the sky: each has their own plane, stores and lives. */
+static void TestTwoPilots(void) {
+    game_new(&g, 2);
+    Pilot *a = &g.pilots[0], *b = &g.pilots[1];
+    CHECK(a->active && b->active && fabsf(a->plane.x - b->plane.x) > 40, "two pilots should start apart on the runway");
+    Input ins[MAX_PILOTS] = { { 0 }, { .throttle = 1, .fire = true } };
+    for (int f = 0; f < 90; f++) game_update(&g, ins, DT);
+    CHECK(a->plane.speed == 0 && b->plane.speed > 100, "each pilot should answer only to their own controls");
+    CHECK(a->ammo == AMMO_MAX && b->ammo < AMMO_MAX, "each pilot should have their own ammunition");
+
+    /* one going down for good leaves the other flying; the game ends only when both are out */
+    a->lives = 1;
+    a->plane.grounded = false;
+    a->plane.y = g.world.homeY + WHEEL + 3;
+    a->plane.angle = -1.2f;
+    a->plane.speed = 200;
+    ins[1] = (Input){ .throttle = -1 };
+    for (int f = 0; f < 60 * 5; f++) game_update(&g, ins, DT);
+    CHECK(!a->plane.alive && a->lives == 0 && g.state == ST_PLAY, "the game should go on while one pilot is left");
+    game_drop_pilot(&g, 1);
+    for (int f = 0; f < 60; f++) game_update(&g, ins, DT);
+    CHECK(g.state == ST_OVER, "the game should end when nobody is left");
+}
+
 int selftest(void) {
+    TestTwoPilots();
     TestFlying();
     TestLanding();
     TestWeapons();
