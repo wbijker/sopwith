@@ -7,7 +7,7 @@
    back; let the speed fall under V_STALL and the nose drops until the dive has rebuilt enough
    speed to pull out. */
 #define V_STALL    85.0f
-#define V_RECOVER  135.0f
+#define V_RECOVER  150.0f
 #define TURN_RATE  2.3f                 /* radians a second */
 #define GRAVITY    150.0f
 #define ACCEL      90.0f

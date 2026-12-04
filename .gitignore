@@ -4,3 +4,4 @@ wings
 *.png
 .DS_Store
 highscore.dat
+!docs/*.png
