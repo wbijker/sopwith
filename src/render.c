@@ -1,0 +1,101 @@
+#include "game.h"
+#include "rlgl.h"
+#include <math.h>
+#include <stdio.h>
+
+/* ---------- palette: a low evening sun over olive country ---------- */
+#define C_SKY_TOP   (Color){ 44, 58, 104, 255 }
+#define C_SKY_LOW   (Color){ 244, 176, 128, 255 }
+#define C_SUN       (Color){ 255, 226, 170, 255 }
+#define C_FAR       (Color){ 126, 112, 138, 255 }
+#define C_MID       (Color){ 96, 100, 110, 255 }
+#define C_GRASS     (Color){ 126, 148, 78, 255 }
+#define C_SOIL      (Color){ 78, 92, 62, 255 }
+#define C_DEEP      (Color){ 54, 62, 52, 255 }
+#define C_STRIP     (Color){ 196, 176, 136, 255 }
+
+static float camX, camY;                /* copied from the game at the start of each frame */
+
+static Vector2 S(float wx, float wy) { return (Vector2){ wx - camX, VIEW_H - (wy - camY) }; }
+
+static void Quad(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color col) {
+    DrawTriangle(a, b, c, col);
+    DrawTriangle(a, c, d, col);
+}
+
+/* A distant skyline that slides past more slowly than the ground. */
+static void DrawBackdrop(float parallax, float base, float amp, float freq, float phase, Color col) {
+    float off = camX * parallax, drop = camY * parallax * 0.6f;
+    const int step = 16;
+    for (int sx = 0; sx < SCREEN_W; sx += step) {
+        float x0 = sx + off, x1 = x0 + step;
+        float h0 = base + amp * (sinf(x0 * freq + phase) + 0.5f * sinf(x0 * freq * 2.7f + phase * 3));
+        float h1 = base + amp * (sinf(x1 * freq + phase) + 0.5f * sinf(x1 * freq * 2.7f + phase * 3));
+        float y0 = VIEW_H - h0 + drop, y1 = VIEW_H - h1 + drop;
+        Quad((Vector2){ sx, y0 }, (Vector2){ sx, VIEW_H }, (Vector2){ sx + step, VIEW_H }, (Vector2){ sx + step, y1 }, col);
+    }
+}
+
+static void DrawClouds(float time) {
+    for (int i = 0; i < 16; i++) {
+        float wx = i * 743.0f + (i * 37 % 11) * 40.0f + time * (6 + i % 3 * 3);
+        float wy = 330 + (i * 53 % 7) * 85.0f;
+        float span = WORLD_W * 0.55f + SCREEN_W + 400;
+        float x = fmodf(wx - camX * 0.55f, span);
+        if (x < 0) x += span;
+        x -= 200;
+        float y = VIEW_H - (wy - camY * 0.8f);
+        float r = 22 + (i * 29 % 5) * 5;
+        Color c = (Color){ 255, 232, 214, 150 };
+        DrawEllipse((int)x, (int)y, r * 2.4f, r * 0.8f, c);
+        DrawEllipse((int)(x - r), (int)(y - r * 0.4f), r * 1.2f, r * 0.8f, c);
+        DrawEllipse((int)(x + r * 0.7f), (int)(y - r * 0.6f), r * 1.4f, r, c);
+    }
+}
+
+static void DrawTerrain(const World *w) {
+    int i0 = (int)(camX / TERRAIN_STEP) - 1, i1 = i0 + SCREEN_W / TERRAIN_STEP + 3;
+    if (i0 < 0) i0 = 0;
+    if (i1 > TERRAIN_N - 1) i1 = TERRAIN_N - 1;
+    for (int i = i0; i < i1; i++) {
+        float x0 = i * TERRAIN_STEP, x1 = x0 + TERRAIN_STEP;
+        Vector2 a = S(x0, w->h[i]), b = S(x1, w->h[i + 1]);
+        Vector2 a2 = { a.x, a.y + 34 }, b2 = { b.x, b.y + 34 };
+        Quad(a, a2, b2, b, C_SOIL);
+        Quad(a2, (Vector2){ a.x, VIEW_H + 2 }, (Vector2){ b.x, VIEW_H + 2 }, b2, C_DEEP);
+        DrawLineEx(a, b, 5, C_GRASS);
+    }
+}
+
+static void DrawAirstrip(const World *w) {
+    float x0 = w->homeX - w->stripHalf, x1 = w->homeX + w->stripHalf, y = w->homeY;
+    /* hangar and windsock stand behind the runway */
+    Vector2 hg = S(x0 + 26, y);
+    DrawRectangle((int)hg.x, (int)hg.y - 34, 74, 34, (Color){ 112, 96, 84, 255 });
+    DrawTriangle((Vector2){ hg.x - 6, hg.y - 34 }, (Vector2){ hg.x + 80, hg.y - 34 }, (Vector2){ hg.x + 37, hg.y - 54 }, (Color){ 150, 70, 58, 255 });
+    DrawRectangle((int)hg.x + 20, (int)hg.y - 24, 34, 24, (Color){ 58, 50, 48, 255 });
+    Vector2 ws = S(x1 - 24, y);
+    DrawLineEx(ws, (Vector2){ ws.x, ws.y - 40 }, 2, (Color){ 230, 226, 214, 255 });
+    DrawTriangle((Vector2){ ws.x, ws.y - 40 }, (Vector2){ ws.x, ws.y - 30 }, (Vector2){ ws.x + 22, ws.y - 34 }, (Color){ 232, 120, 60, 255 });
+    /* the runway itself */
+    Vector2 a = S(x0, y);
+    DrawRectangle((int)a.x, (int)a.y - 3, (int)(x1 - x0), 7, C_STRIP);
+    for (float x = x0 + 16; x < x1 - 20; x += 44) {
+        Vector2 m = S(x, y);
+        DrawRectangle((int)m.x, (int)m.y - 1, 20, 2, (Color){ 250, 244, 226, 255 });
+    }
+}
+
+void render_world(const Game *g) {
+    camX = g->camX;
+    camY = g->camY;
+    DrawRectangleGradientV(0, 0, SCREEN_W, VIEW_H, C_SKY_TOP, C_SKY_LOW);
+    float sunY = VIEW_H - 150 + camY * 0.25f;
+    DrawCircle((int)(900 - camX * 0.02f), (int)sunY, 64, (Color){ 255, 214, 160, 60 });
+    DrawCircle((int)(900 - camX * 0.02f), (int)sunY, 44, C_SUN);
+    DrawBackdrop(0.12f, 190, 60, 0.0041f, 1.0f, C_FAR);
+    DrawClouds(g->time);
+    DrawBackdrop(0.3f, 90, 34, 0.0073f, 2.4f, C_MID);
+    DrawTerrain(&g->world);
+    DrawAirstrip(&g->world);
+}

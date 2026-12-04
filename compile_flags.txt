@@ -1,0 +1,3 @@
+-Ivendor/raylib/src
+-std=c99
+-Wall
