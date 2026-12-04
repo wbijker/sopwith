@@ -86,6 +86,38 @@ static void DrawAirstrip(const World *w) {
     }
 }
 
+/* Planes are drawn in their own frame: x along the nose, y up through the top wing. */
+static void DrawBiplane(const Plane *p, Color body, Color wing, Color trim) {
+    Vector2 s = S(p->x, p->y);
+    rlPushMatrix();
+    rlTranslatef(s.x, s.y, 0);
+    rlRotatef(-p->angle * RAD2DEG, 0, 0, 1);
+    rlScalef(1.25f, p->flipped ? 1.25f : -1.25f, 1);
+    Color dark = (Color){ 40, 36, 40, 255 };
+    /* undercarriage */
+    DrawLineEx((Vector2){ 2, -4 }, (Vector2){ 5, -9 }, 1.5f, dark);
+    DrawLineEx((Vector2){ 9, -4 }, (Vector2){ 5, -9 }, 1.5f, dark);
+    DrawCircleV((Vector2){ 5, -9 }, 3.2f, dark);
+    DrawLineEx((Vector2){ -17, -1 }, (Vector2){ -19, -5 }, 1.5f, dark);
+    /* tail */
+    DrawTriangle((Vector2){ -19, 1 }, (Vector2){ -11, 2 }, (Vector2){ -18, 11 }, trim);
+    DrawLineEx((Vector2){ -20, 1.5f }, (Vector2){ -11, 1.5f }, 2.5f, wing);
+    /* fuselage, tapering to the tail */
+    DrawTriangle((Vector2){ -19, 0 }, (Vector2){ -6, 4.5f }, (Vector2){ -6, -4 }, body);
+    DrawRectangleRec((Rectangle){ -6, -4, 18, 8.5f }, body);
+    DrawRectangleRec((Rectangle){ 11, -3.5f, 4, 7.5f }, trim);
+    DrawCircleV((Vector2){ -2, 5.5f }, 2.6f, dark);            /* the pilot */
+    /* wings and the struts between them */
+    DrawLineEx((Vector2){ 0, -4 }, (Vector2){ 1.5f, 10 }, 1.3f, dark);
+    DrawLineEx((Vector2){ 8, -4 }, (Vector2){ 9.5f, 10 }, 1.3f, dark);
+    DrawLineEx((Vector2){ -3, -4.5f }, (Vector2){ 10, -4.5f }, 3, wing);
+    DrawLineEx((Vector2){ -2, 10.5f }, (Vector2){ 12, 10.5f }, 3, wing);
+    /* propeller, seen edge on */
+    float blade = 4 + 6 * fabsf(sinf(p->propPhase));
+    DrawLineEx((Vector2){ 16, -blade }, (Vector2){ 16, blade }, 2, (Color){ 60, 44, 30, 220 });
+    rlPopMatrix();
+}
+
 void render_world(const Game *g) {
     camX = g->camX;
     camY = g->camY;
@@ -98,4 +130,6 @@ void render_world(const Game *g) {
     DrawBackdrop(0.3f, 90, 34, 0.0073f, 2.4f, C_MID);
     DrawTerrain(&g->world);
     DrawAirstrip(&g->world);
+    if (g->player.alive)
+        DrawBiplane(&g->player, (Color){ 232, 220, 190, 255 }, (Color){ 244, 238, 220, 255 }, (Color){ 46, 122, 130, 255 });
 }

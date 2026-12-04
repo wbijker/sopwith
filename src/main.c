@@ -1,6 +1,7 @@
 #include "game.h"
 #include "rlgl.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* The picture is drawn in 1280x720 units and scaled to fit the window, with bars on the spare sides. */
@@ -22,7 +23,31 @@ static void DrawBars(Camera2D cam) {
 
 static Game game;
 
+/* comma and slash rotate the nose, X and Z work the throttle; the arrow keys do the same */
+static Input ReadInput(void) {
+    Input in = { 0 };
+    in.pitch = ((IsKeyDown(KEY_COMMA) || IsKeyDown(KEY_LEFT)) ? 1 : 0) - ((IsKeyDown(KEY_SLASH) || IsKeyDown(KEY_RIGHT)) ? 1 : 0);
+    in.throttle = ((IsKeyDown(KEY_X) || IsKeyDown(KEY_UP)) ? 1 : 0) - ((IsKeyDown(KEY_Z) || IsKeyDown(KEY_DOWN)) ? 1 : 0);
+    in.flip = IsKeyPressed(KEY_PERIOD);
+    in.fire = IsKeyDown(KEY_SPACE);
+    in.bomb = IsKeyPressed(KEY_B);
+    in.home = IsKeyPressed(KEY_H);
+    return in;
+}
+
+/* --shot flies a fixed little script so the picture has something in it */
+static Input DemoInput(int frame) {
+    Input in = { 0 };
+    in.throttle = 1;
+    if (frame > 150 && frame < 175) in.pitch = 1;
+    if (frame > 330 && frame < 350) in.pitch = -1;
+    in.fire = frame > 380 && frame % 40 < 12;
+    in.bomb = frame > 380 && frame % 45 == 0;
+    return in;
+}
+
 int main(int argc, char **argv) {
+    int shotFrames = argc > 3 ? atoi(argv[3]) : 300;
     const char *shot = argc > 2 && strcmp(argv[1], "--shot") == 0 ? argv[2] : NULL;   /* save a picture and quit */
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
     InitWindow(SCREEN_W, SCREEN_H, "Canvas Wings");
@@ -30,20 +55,15 @@ int main(int argc, char **argv) {
     SetTargetFPS(60);
     rlDisableBackfaceCulling();         /* shapes get mirrored when a plane flips over */
 
-    world_init(&game.world);
+    game_new(&game, false);
     int frame = 0;
     while (!WindowShouldClose()) {
         if (IsKeyPressed(KEY_ESCAPE)) break;
         float dt = GetFrameTime();
         if (dt > 0.05f) dt = 0.05f;
-        game.time += dt;
-        /* for now the arrow keys just slide the view over the landscape */
-        game.camX += ((IsKeyDown(KEY_RIGHT) ? 1 : 0) - (IsKeyDown(KEY_LEFT) ? 1 : 0)) * 900 * dt;
-        game.camY += ((IsKeyDown(KEY_UP) ? 1 : 0) - (IsKeyDown(KEY_DOWN) ? 1 : 0)) * 500 * dt;
-        if (game.camX < 0) game.camX = 0;
-        if (game.camX > WORLD_W - SCREEN_W) game.camX = WORLD_W - SCREEN_W;
-        if (game.camY < 0) game.camY = 0;
-        if (game.camY > CEILING + 80 - VIEW_H) game.camY = CEILING + 80 - VIEW_H;
+        Input in = ReadInput();
+        if (shot) { dt = 1 / 60.0f; in = DemoInput(frame); }
+        game_update(&game, in, dt);
         Camera2D cam = FitCamera();
         BeginDrawing();
         ClearBackground(BLACK);
@@ -53,7 +73,7 @@ int main(int argc, char **argv) {
         EndMode2D();
         DrawBars(cam);
         EndDrawing();
-        if (shot && ++frame == 5) { TakeScreenshot(shot); break; }
+        if (shot && ++frame == shotFrames) { TakeScreenshot(shot); break; }
     }
     CloseWindow();
     return 0;
