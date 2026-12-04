@@ -345,7 +345,8 @@ static void UpdatePilot(Game *g, Pilot *pl, Input in, float dt) {
     bool wasStalled = p->stalled;
     int ev = plane_step(p, &g->world, c, pl->fuel > 0, dt);
     if (ev == EV_CRASH) { KillPilot(g, pl, pl->fuel <= 0 ? "OUT OF FUEL" : wasStalled ? "STALLED AND CRASHED" : "CRASHED"); return; }
-    if (ev == EV_LAND) g->sfx |= SFX_LAND;
+    if (ev == EV_LAND || ev == EV_BOUNCE) g->sfx |= SFX_LAND;
+    if (ev == EV_BOUNCE) Say(pl, "BOUNCED", 1.0f);
     if (!p->grounded || p->speed > 1 || p->throttle > 0)
         pl->fuel = fmaxf(0, pl->fuel - (0.3f + 0.7f * p->throttle) * 0.9f * dt);
     if (p->grounded && p->speed < 5 && p->throttle < 0.05f) Service(g, pl, dt);

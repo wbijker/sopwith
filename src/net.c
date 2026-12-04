@@ -3,6 +3,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
@@ -20,16 +21,35 @@
    controls and gets the state of play back, many times a second, over one TCP connection.
    So the guest can find the game without typing an address, the host also calls out once a
    second on UDP to everyone on the local network. Both ends must be the same build of the
-   game: the first thing each sends is a hello that says how big its messages are. */
+   game: the first thing each sends is a hello that says how big its messages are.
+
+   Two things keep it from lagging. The state is sent packed, a few kilobytes at most and
+   usually far less, and never queued behind an older one. And the guest does not wait for the
+   host to show it what its own keys did: each time a state arrives it flies the game on from
+   there itself, through the controls the host had not yet heard about (net_predict). */
 
 #define GAME_PORT   47800               /* TCP: the game itself */
 #define FIND_PORT   47801               /* UDP: hosts announcing themselves */
-#define MAGIC       0x31474E57u         /* "WNG1" */
-#define BUF_SIZE    (256 * 1024)
+#define MAGIC       0x33474E57u         /* "WNG3" */
+#define BUF_SIZE    (64 * 1024)
 #define MAX_FOUND   6
+#define HISTORY     64                  /* how many of its own frames a guest can fly again */
 
 typedef struct { unsigned magic; int snapSize, inputSize; } Hello;
 typedef struct { char ip[16]; double seen; } Found;
+typedef struct { unsigned seq; float dt; Input in; } InputMsg;      /* guest to host, once a frame */
+/* What goes in front of the state: the last of the guest's frames the host has flown, how far
+   the host's clock has run ahead of those frames, and the host's own controls. */
+typedef struct { unsigned size, ack; float lead; Input hostIn; } SnapHead;
+typedef struct { unsigned short x; short y, vx, vy; unsigned char life, span, size, kind; } PackedPart;
+
+/* The state is the Game from `pilots` to `camX`. It is sent in three pieces: everything before
+   the bullets whole; the bombs and the counters after the particles whole; and of the bullets and
+   particles only the live ones, each with its place in the array. */
+#define HEAD_SIZE   ((int)(offsetof(Game, bullets) - offsetof(Game, pilots)))
+#define TAIL_SIZE   ((int)(offsetof(Game, camX) - offsetof(Game, nextPart)))
+#define SNAP_MAX    ((int)(sizeof(SnapHead) + HEAD_SIZE + sizeof(((Game *)0)->bombs) + TAIL_SIZE + 4 \
+                           + MAX_BULLETS * (2 + sizeof(Bullet)) + MAX_PARTS * (2 + sizeof(PackedPart))))
 
 struct Net {
     int  listenFd, fd, udpFd;
@@ -37,6 +57,13 @@ struct Net {
     bool connecting, failed;            /* a guest's attempt to join: under way, or given up */
     double lastCall, joinAt;
     Found found[MAX_FOUND];
+    unsigned seq, ack;                  /* guest: frames sent, and the last one the host has flown; host: the last flown */
+    float lead;                         /* the host's clock less the guest frames it has flown */
+    float aim, usual;                   /* guest: how far ahead of its own frames it keeps the picture; the usual lead */
+    bool  aimKnown;
+    unsigned sfxOwed;                   /* host: sounds made since the last state that went out */
+    Input hostIn;                       /* guest: the host's controls as last told */
+    InputMsg past[HISTORY];             /* guest: its own recent frames */
     int  inLen, outLen;
     unsigned char in[BUF_SIZE], out[BUF_SIZE];
 };
@@ -73,8 +100,13 @@ static void Queue(Net *n, const void *data, int size) {
 static void Greet(Net *n) {
     int one = 1;
     NonBlocking(n->fd);
+    int room = 48 * 1024;               /* a short queue in the system, so a slow line shows up here and stale states get skipped */
     setsockopt(n->fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);      /* send small messages at once */
-    Hello h = { MAGIC, GAME_SNAP_SIZE, (int)sizeof(Input) };
+    setsockopt(n->fd, SOL_SOCKET, SO_SNDBUF, &room, sizeof room);
+    n->seq = n->ack = n->sfxOwed = 0;
+    n->lead = 0;
+    n->aimKnown = false;
+    Hello h = { MAGIC, GAME_SNAP_SIZE, (int)sizeof(InputMsg) };
     Queue(n, &h, sizeof h);
 }
 
@@ -96,7 +128,7 @@ static void Pump(Net *n) {
     if (!n->ready && n->inLen >= (int)sizeof(Hello)) {
         Hello h;
         memcpy(&h, n->in, sizeof h);
-        if (h.magic != MAGIC || h.snapSize != GAME_SNAP_SIZE || h.inputSize != (int)sizeof(Input)) { Drop(n); return; }
+        if (h.magic != MAGIC || h.snapSize != GAME_SNAP_SIZE || h.inputSize != (int)sizeof(InputMsg)) { Drop(n); return; }
         n->inLen -= sizeof h;
         memmove(n->in, n->in + sizeof h, n->inLen);
         n->ready = true;
@@ -251,43 +283,170 @@ bool net_dropped(const Net *n) { return n->dropped; }
 
 /* Queue a message. A `fresh` one is only worth sending if the last has gone: when the line is
    backed up it is skipped, and the next will be newer anyway. */
-void net_send(Net *n, const void *data, int size, bool fresh) {
-    if (!n->ready || (fresh && n->outLen > 0)) return;
+static bool Send(Net *n, const void *data, int size, bool fresh) {
+    if (!n->ready || (fresh && n->outLen > 0) || n->outLen + size > BUF_SIZE) return false;
     Queue(n, data, size);
     Pump(n);
-}
-
-/* Take one whole message of `size` bytes if it has arrived. */
-bool net_recv(Net *n, void *data, int size) {
-    if (!n->ready || n->inLen < size) return false;
-    memcpy(data, n->in, size);
-    n->inLen -= size;
-    memmove(n->in, n->in + size, n->inLen);
     return true;
 }
 
-/* The host's side of a frame: the guest's controls. Held keys take their latest value; keys that
-   act once when pressed are kept if any message since last time had them. */
-void net_recv_input(Net *n, Input *in) {
-    Input got;
-    in->flip = in->bomb = in->home = false;
-    while (net_recv(n, &got, sizeof got)) {
-        got.flip |= in->flip;
-        got.bomb |= in->bomb;
-        got.home |= in->home;
-        *in = got;
-    }
+static void Eat(Net *n, int size) {
+    n->inLen -= size;
+    memmove(n->in, n->in + size, n->inLen);
 }
 
-/* The state of play, host to guest. The guest keeps the newest and all the sounds asked for. */
-void net_send_state(Net *n, const Game *g) { net_send(n, (const char *)g + GAME_SNAP_BEGIN, GAME_SNAP_SIZE, true); }
+/* ---------- the guest's controls ---------- */
+/* The guest's side of a frame: send the controls, and remember them to fly again later. */
+void net_send_input(Net *n, const Input *in, float dt) {
+    InputMsg m = { ++n->seq, dt, *in };
+    n->past[m.seq % HISTORY] = m;
+    Send(n, &m, sizeof m, false);
+}
 
+/* The host's side of a frame of `dt` seconds: the guest's controls. Held keys take their latest
+   value; keys that act once when pressed are kept if any message since last time had them. */
+void net_recv_input(Net *n, Input *in, float dt) {
+    InputMsg got;
+    in->flip = in->bomb = in->home = false;
+    n->lead += dt;
+    while (n->ready && n->inLen >= (int)sizeof got) {
+        memcpy(&got, n->in, sizeof got);
+        Eat(n, sizeof got);
+        got.in.flip |= in->flip;
+        got.in.bomb |= in->bomb;
+        got.in.home |= in->home;
+        *in = got.in;
+        n->ack = got.seq;
+        n->lead -= clampf(got.dt, 0, 0.05f);
+    }
+    if (fabsf(n->lead) > 1) n->lead = 0;                         /* one side stood still for a while */
+}
+
+/* ---------- the state of play, host to guest ---------- */
+static short Pack16(float v, float scale) { return (short)clampf(v * scale, -32767, 32767); }
+
+/* `mine` is what the host's own player is doing, for the guest to carry on with. */
+void net_send_state(Net *n, const Game *g, const Input *mine) {
+    static unsigned char buf[SNAP_MAX];
+    n->sfxOwed |= g->sfx;
+    if (!n->ready || n->outLen > 0) return;                     /* not worth packing: it would be skipped */
+    unsigned char *p = buf + sizeof(SnapHead);
+    memcpy(p, (const char *)g + offsetof(Game, pilots), HEAD_SIZE);     p += HEAD_SIZE;
+    memcpy(p, g->bombs, sizeof g->bombs);                               p += sizeof g->bombs;
+    memcpy(p, (const char *)g + offsetof(Game, nextPart), TAIL_SIZE);
+    memcpy(p + offsetof(Game, sfx) - offsetof(Game, nextPart), &n->sfxOwed, sizeof n->sfxOwed);
+    p += TAIL_SIZE;
+    unsigned short count = 0;
+    unsigned char *at = p;                                      /* the count is filled in after the list */
+    p += 2;
+    for (unsigned short i = 0; i < MAX_BULLETS; i++)
+        if (g->bullets[i].live) { memcpy(p, &i, 2); memcpy(p + 2, &g->bullets[i], sizeof(Bullet)); p += 2 + sizeof(Bullet); count++; }
+    memcpy(at, &count, 2);
+    count = 0;
+    at = p;
+    p += 2;
+    for (unsigned short i = 0; i < MAX_PARTS; i++) {
+        const Particle *q = &g->parts[i];
+        if (q->life <= 0) continue;
+        PackedPart k = { (unsigned short)clampf(q->x * 6, 0, 65535), Pack16(q->y, 16), Pack16(q->vx, 32), Pack16(q->vy, 32),
+                         (unsigned char)clampf(q->life * 100 + 1, 1, 255), (unsigned char)clampf(q->span * 100 + 1, 1, 255),
+                         (unsigned char)clampf(q->size * 4, 0, 255), (unsigned char)q->kind };
+        memcpy(p, &i, 2);
+        memcpy(p + 2, &k, sizeof k);
+        p += 2 + sizeof k;
+        count++;
+    }
+    memcpy(at, &count, 2);
+    SnapHead h = { (unsigned)(p - buf), n->ack, n->lead, *mine };
+    h.hostIn.flip = h.hostIn.bomb = h.hostIn.home = false;      /* a key press is not something to carry on with */
+    memcpy(buf, &h, sizeof h);
+    if (Send(n, buf, (int)h.size, true)) n->sfxOwed = 0;
+}
+
+static void Unpack(Net *n, Game *g, const unsigned char *p, const SnapHead *h) {
+    const unsigned char *end = p - sizeof *h + h->size;
+    if (end - p < HEAD_SIZE + (int)sizeof g->bombs + TAIL_SIZE + 4) return;
+    memcpy((char *)g + offsetof(Game, pilots), p, HEAD_SIZE);    p += HEAD_SIZE;
+    memcpy(g->bombs, p, sizeof g->bombs);                        p += sizeof g->bombs;
+    memcpy((char *)g + offsetof(Game, nextPart), p, TAIL_SIZE);  p += TAIL_SIZE;
+    unsigned short count, i;
+    memset(g->bullets, 0, sizeof g->bullets);
+    memcpy(&count, p, 2);
+    p += 2;
+    for (int k = 0; k < count && end - p >= 4 + (int)sizeof(Bullet); k++, p += 2 + sizeof(Bullet)) {
+        memcpy(&i, p, 2);
+        if (i < MAX_BULLETS) memcpy(&g->bullets[i], p + 2, sizeof(Bullet));
+    }
+    memset(g->parts, 0, sizeof g->parts);
+    memcpy(&count, p, 2);
+    p += 2;
+    for (int k = 0; k < count && end - p >= 2 + (int)sizeof(PackedPart); k++, p += 2 + sizeof(PackedPart)) {
+        PackedPart q;
+        memcpy(&i, p, 2);
+        memcpy(&q, p + 2, sizeof q);
+        if (i < MAX_PARTS)
+            g->parts[i] = (Particle){ q.x / 6.0f, q.y / 16.0f, q.vx / 32.0f, q.vy / 32.0f, q.life / 100.0f, q.span / 100.0f, q.size / 4.0f, q.kind };
+    }
+    n->ack = h->ack;
+    n->hostIn = h->hostIn;
+    n->lead = h->lead;
+}
+
+/* The guest keeps the newest state and all the sounds asked for. True if one came. */
 bool net_recv_state(Net *n, Game *g) {
     unsigned sfx = g->sfx;
     bool any = false;
-    while (net_recv(n, (char *)g + GAME_SNAP_BEGIN, GAME_SNAP_SIZE)) { sfx |= g->sfx; any = true; }
+    SnapHead h;
+    while (n->ready && n->inLen >= (int)sizeof h) {
+        memcpy(&h, n->in, sizeof h);
+        if (h.size < sizeof h || h.size > SNAP_MAX) { Drop(n); break; }
+        if (n->inLen < (int)h.size) break;
+        Unpack(n, g, n->in + sizeof h, &h);
+        Eat(n, (int)h.size);
+        sfx |= g->sfx;
+        any = true;
+    }
     g->sfx = sfx;
     return any;
+}
+
+/* The state the guest has is a moment old, and older still by the time the host hears what the
+   guest is doing now. So the guest flies the game on itself, as the host will: from a state just
+   in, through the frames of its own the host had not flown yet; with nothing new in, through
+   the latest frame alone. `fresh` is whether a state came this frame.
+   States and controls cross in ones, twos and none, so counting frames alone would have the
+   guest's picture lurch a frame back and forth. Instead it is held a steady time ahead of the
+   controls sent. The host says how far its clock has run past the guest frames it has flown:
+   the usual figure is where the picture is aimed, so that the guest sees its controls take
+   hold at once, and that figure less the time still unflown is how far this state is ahead of
+   the guest. Each state is flown on to the aim, and one already past it moves the aim out. */
+void net_predict(Net *n, Game *g, bool fresh) {
+    if (g->state == ST_OVER || n->seq == 0) return;
+    unsigned sfx = g->sfx, from = fresh ? n->ack + 1 : n->seq;
+    if (n->seq - n->ack > HISTORY / 2) from = n->seq;            /* far behind: no use guessing that far */
+    float skip = 0;                     /* time at the start of those frames not to fly; under zero, more to fly after them */
+    if (fresh) {
+        float unflown = 0;
+        for (unsigned s = from; (int)(n->seq - s) >= 0; s++) unflown += clampf(n->past[s % HISTORY].dt, 0, 0.05f);
+        float ahead = n->lead - unflown;
+        if (!n->aimKnown || fabsf(n->lead - n->usual) > 0.25f) n->aim = n->usual = n->lead;
+        n->aimKnown = true;
+        n->usual += (n->lead - n->usual) * 0.03f;
+        n->aim -= (n->aim - n->usual) * 0.003f;                 /* ease back once the line has settled */
+        if (ahead > n->aim) n->aim = ahead;
+        skip = unflown - (n->aim - ahead);
+    }
+    Input ins[MAX_PILOTS] = { n->hostIn, n->past[n->seq % HISTORY].in };
+    for (unsigned s = from; (int)(n->seq - s) >= 0; s++) {
+        const InputMsg *m = &n->past[s % HISTORY];
+        float dt = clampf(m->dt, 0, 0.05f), cut = clampf(skip, 0, dt);
+        skip -= cut;
+        ins[1] = m->in;
+        if (dt > cut) game_update(g, ins, dt - cut);
+    }
+    ins[1].flip = ins[1].bomb = ins[1].home = false;
+    for (; skip < -0.0005f; skip += 0.02f) game_update(g, ins, fminf(-skip, 0.02f));     /* further, on the same controls */
+    g->sfx = sfx;                       /* the sounds are the host's to call */
 }
 
 void net_close(Net *n) {

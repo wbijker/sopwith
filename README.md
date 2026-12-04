@@ -40,6 +40,7 @@ There is no last round: play for the best score, which is saved.
 | `B` | Drop a bomb |
 | `H` | Autopilot: fly home and land (touch any flight key to take over) |
 | `S` | Sound on or off |
+| `F` | Full screen or a window (the game starts full screen) |
 | `P` / Esc | Pause / back to the menu |
 
 Things to know:
@@ -50,7 +51,10 @@ Things to know:
   dead until the dive has rebuilt speed. Near the ground that is a crash.
 - Bombs keep the plane's forward speed, so let go well before you are over the target.
 - To **land**, come in to your own runway shallow, slow and wheels-down. Facing left, that means
-  flipped. Stop with the throttle closed and the ground crew refuel, rearm and repair you.
+  flipped. Too fast or too hard and the plane **bounces**: it hops back into the air a little
+  slower and settles again by itself if you leave the nose alone, so start early on the runway.
+  A steep dive, a stall or wheels-up is still a crash. Stop with the throttle closed and the
+  ground crew refuel, rearm and repair you.
 - You lose a life by crashing, being shot down, colliding, or running the tank dry.
 - The strip along the bottom shows fuel, ammunition, bombs and speed, a mini-map of the whole
   world (you in white, enemy planes orange, targets red, home strip teal), score, lives and armour.
@@ -72,7 +76,8 @@ types the address the host's screen shows) and presses Enter. `./wings --host` a
 - There is no pause in a two-player game, and it does not count towards the best score.
 
 The host runs the game and sends the state of play to the guest over TCP port 47800; hosts
-announce themselves on UDP port 47801. macOS may ask each player to allow local network access
+announce themselves on UDP port 47801. The guest does not wait for the host's word to see its own
+controls take hold: it flies the game on from each state it is sent. macOS may ask each player to allow local network access
 or incoming connections the first time. Both players need the same build, and it is meant for a
 local network, not the internet. macOS and Linux only.
 
@@ -86,7 +91,8 @@ local network, not the internet. macOS and Linux only.
 | `src/enemy.c` | Enemy pilots |
 | `src/world.c` | The landscape and where the targets stand |
 | `src/render.c` | All drawing: world, planes, effects, HUD, mini-map, menu |
-| `src/net.c` | Two-player networking: sockets, finding hosts, sending the state of play |
+| `src/net.c` | Two-player networking: sockets, finding hosts, sending the state of play, the guest flying on ahead |
+| `src/screen.c` | Full screen, covering the whole display on a Mac |
 | `src/sound.c` | Sounds, synthesised at start-up (no audio files) |
 | `src/selftest.c` | Headless tests of the rules |
 

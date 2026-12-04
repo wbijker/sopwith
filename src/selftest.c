@@ -129,12 +129,31 @@ static void TestLanding(void) {
     Run((Input){ 0 }, 6);
     CHECK(ME.fuel >= FUEL_MAX && ME.ammo == AMMO_MAX && ME.bombsLeft == BOMBS_MAX, "parked at home should refuel and rearm");
 
-    /* too fast */
-    p = Airborne(600, 0, -0.08f, 250);
+    /* nose well down but slow: a firm arrival, still down safely */
+    p = Airborne(600, 0, -0.38f, 125);
+    p->y = w->homeY + WHEEL + 6;
+    lives = ME.lives;
+    Run((Input){ .throttle = -1 }, 4);
+    CHECK(ME.lives == lives && p->grounded && p->speed < 1, "a firm but slow arrival should land");
+    /* too fast: the wheels bounce it back into the air, slower, and it settles further along */
+    p = Airborne(500, 0, -0.08f, 250);
+    p->y = w->homeY + WHEEL + 6;
+    lives = ME.lives;
+    bool bounced = false;
+    float top = 0, from = 0;
+    for (int f = 0; f < 60 * 5; f++) {
+        Step((Input){ .throttle = -1 });
+        if (p->hop > 0 && !bounced) { bounced = true; from = p->x; CHECK(p->speed < 210, "a bounce should cost speed (%.0f)", p->speed); }
+        if (bounced && !p->grounded) top = fmaxf(top, p->y - w->homeY - WHEEL);
+    }
+    CHECK(bounced && top > 4, "landing too fast should bounce (rose %.1f)", top);
+    CHECK(ME.lives == lives && p->grounded && p->speed < 1, "after a bounce with the throttle closed it should settle and stop (x=%.0f, bounced at %.0f)", p->x, from);
+    /* far too hard, though, is still a crash */
+    p = Airborne(600, 0, -0.5f, 260);
     p->y = w->homeY + WHEEL + 6;
     lives = ME.lives;
     Run((Input){ 0 }, 1);
-    CHECK(ME.lives == lives - 1, "landing too fast should crash");
+    CHECK(ME.lives == lives - 1, "diving onto the runway should crash");
     /* too steep */
     p = Airborne(600, 0, -0.7f, 130);
     p->y = w->homeY + WHEEL + 20;
@@ -255,27 +274,47 @@ static void TestNetwork(void) {
 
     game_new(&g, 2);
     game_new(&seen, 2);
+    static Game ahead;                  /* the same, flown on by the guest through what the host has yet to hear */
+    game_new(&ahead, 2);
     Input ins[MAX_PILOTS] = { { 0 }, { 0 } };
     int got = 0;
-    for (int f = 0; f < 240; f++) {
-        Input mine = { .throttle = 1, .fire = true, .bomb = f == 200 };
+    float off = 0;
+    /* The guest always works from a state one frame old, as it would with a real line between
+       them, so its own flying-on is what has to keep its plane where the host will put it. */
+    for (int f = 0; f < 300; f++) {
+        Input mine = { .throttle = 1, .fire = true, .pitch = f > 100 && f < 120, .bomb = f == 280 };
         net_poll(guest);
-        net_send(guest, &mine, sizeof mine, false);
+        net_send_input(guest, &mine, DT);
+        bool fresh = net_recv_state(guest, &seen);
+        got += fresh;
+        if (fresh) ahead = seen;
+        net_predict(guest, &ahead, fresh);
         usleep(500);
         net_poll(host);
-        net_recv_input(host, &ins[1]);
+        net_recv_input(host, &ins[1], DT);
         game_update(&g, ins, DT);
-        net_send_state(host, &g);
+        net_send_state(host, &g, &ins[0]);
+        g.sfx = 0;
+        off = fmaxf(off, hypotf(ahead.pilots[1].plane.x - g.pilots[1].plane.x, ahead.pilots[1].plane.y - g.pilots[1].plane.y));
         usleep(500);
-        net_poll(guest);
-        got += net_recv_state(guest, &seen);
     }
     for (int i = 0; i < 20; i++) { net_poll(host); net_poll(guest); net_recv_state(guest, &seen); usleep(1000); }
-    CHECK(got > 200, "the guest should get the state nearly every frame (got %d of 240)", got);
-    CHECK(g.pilots[1].plane.speed > 100 && g.pilots[1].ammo < AMMO_MAX, "the guest's controls should fly the second plane on the host");
+    CHECK(got > 250, "the guest should get the state nearly every frame (got %d of 300)", got);
+    CHECK(g.pilots[1].plane.speed > 100 && !g.pilots[1].plane.grounded && g.pilots[1].ammo < AMMO_MAX && g.pilots[1].bombsLeft < BOMBS_MAX,
+          "the guest's controls should fly the second plane on the host");
     CHECK(g.pilots[0].plane.speed == 0, "the host's own plane should not have moved");
-    CHECK(memcmp((char *)&g + GAME_SNAP_BEGIN, (char *)&seen + GAME_SNAP_BEGIN, GAME_SNAP_SIZE - sizeof(unsigned) * 2 - sizeof(float)) == 0
-          && seen.time == g.time, "the guest's copy of the game should match the host's");
+    CHECK(off < 1, "flying on from an old state, the guest should have its plane where the host does (%.1f out)", off);
+    int live[2] = { 0, 0 };
+    for (int i = 0; i < MAX_PARTS; i++) { live[0] += g.parts[i].life > 0; live[1] += seen.parts[i].life > 0; }
+    bool same = memcmp(g.pilots, seen.pilots, offsetof(Game, bullets) - offsetof(Game, pilots)) == 0 && memcmp(g.bombs, seen.bombs, sizeof g.bombs) == 0;
+    int shots = 0;
+    for (int i = 0; i < MAX_BULLETS; i++) {                     /* only the shots in the air are sent */
+        const Bullet *a = &g.bullets[i], *b = &seen.bullets[i];
+        if (a->live != b->live || (a->live && memcmp(a, b, sizeof *a) != 0)) same = false;
+        shots += a->live;
+    }
+    CHECK(same && shots > 0 && seen.time == g.time && seen.rng == g.rng && seen.score == g.score && live[0] == live[1],
+          "the guest's copy of the game should match the host's");
     CHECK(seen.sfx & SFX_GUN, "sounds should reach the guest");
 
     net_close(guest);

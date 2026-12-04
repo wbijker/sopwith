@@ -56,10 +56,11 @@ typedef struct {
     bool  grounded, stalled, alive, isEnemy;
     int   hp;
     float fireCd, bombCd, respawn, propPhase;
+    float hop;                          /* just bounced off the runway: the nose settles by itself for this long */
 } Plane;
 
 typedef struct { float pitch, throttle; bool flip; } PlaneCtl;     /* pitch +1 = counter-clockwise */
-enum { EV_NONE, EV_CRASH, EV_LAND };
+enum { EV_NONE, EV_CRASH, EV_LAND, EV_BOUNCE };
 
 float clampf(float v, float lo, float hi);
 float angdiff(float to, float from);
@@ -109,7 +110,7 @@ typedef struct {
 } Pilot;
 
 /* Everything from `pilots` up to `camX` is the state of play. In a network game the host owns it
-   and sends it whole to the other player many times a second; the landscape before it is the same
+   and sends it to the other player many times a second; the landscape before it is the same
    on both machines and the camera after it is each player's own. */
 typedef struct {
     World world;
@@ -161,11 +162,11 @@ bool  net_ready(const Net *n);                          /* connected and talking
 bool  net_failed(const Net *n);
 bool  net_joining(const Net *n);
 bool  net_dropped(const Net *n);                        /* was connected, now is not */
-void  net_send(Net *n, const void *data, int size, bool fresh);
-bool  net_recv(Net *n, void *data, int size);
-void  net_recv_input(Net *n, Input *in);
-void  net_send_state(Net *n, const Game *g);
+void  net_send_input(Net *n, const Input *in, float dt);         /* guest, once a frame */
+void  net_recv_input(Net *n, Input *in, float dt);               /* host, once a frame */
+void  net_send_state(Net *n, const Game *g, const Input *mine);
 bool  net_recv_state(Net *n, Game *g);
+void  net_predict(Net *n, Game *g, bool fresh);                  /* guest: fly on from the host's last word */
 void  net_close(Net *n);
 const char *net_local_ip(void);
 
@@ -177,6 +178,10 @@ void render_host(const char *ip, bool failed);
 void render_join(char ips[][16], int count, int sel, const char *typed, const char *status);
 void render_icon(const char *path);
 void render_overlay(const char *title, const char *hint);
+
+/* ---------- full screen (screen.c) ---------- */
+void screen_toggle(void);
+void screen_tend(void);                                 /* once a frame */
 
 /* ---------- sound ---------- */
 void sound_init(void);

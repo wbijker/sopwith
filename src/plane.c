@@ -13,6 +13,10 @@
 #define ACCEL      90.0f
 #define DRAG       50.0f
 #define V_TAKEOFF  105.0f
+#define LAND_NOSE  0.45f                /* sine of the steepest nose angle the wheels will take */
+#define LAND_SPEED 200.0f               /* faster than this, or sinking faster than LAND_SINK, it bounces */
+#define LAND_SINK  95.0f
+#define BOUNCE_KEEP 0.8f                /* the share of its speed a bounce leaves */
 
 float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -64,6 +68,11 @@ int plane_step(Plane *p, const World *w, PlaneCtl c, bool engine, float dt) {
         if (p->speed > V_RECOVER) p->stalled = false;
     } else {
         p->angle += c.pitch * TURN_RATE * dt;
+        if (p->hop > 0) {               /* after a bounce the nose comes back down, hands off, for another go */
+            p->hop -= dt;
+            float des = cosf(p->angle) >= 0 ? -0.10f : PI + 0.10f;
+            if (c.pitch == 0) p->angle += clampf(angdiff(des, p->angle), -0.45f * dt, 0.45f * dt);
+        }
     }
     p->angle = angdiff(p->angle, 0);
 
@@ -86,17 +95,26 @@ int plane_step(Plane *p, const World *w, PlaneCtl c, bool engine, float dt) {
 
     float ground = world_height(w, p->x);
     if (p->y - WHEEL <= ground) {
+        /* On its own runway, wheels down and not too steep, a plane gets away with it: it lands,
+           or coming in too fast or too hard it bounces back into the air a little slower. */
         bool onStrip = fabsf(p->x - w->homeX) < w->stripHalf;
-        float sink = sinf(p->angle) * p->speed;
-        if (!p->isEnemy && onStrip && plane_upright(p) && !p->stalled
-            && fabsf(sinf(p->angle)) < 0.30f && sink > -75 && p->speed < 200) {
-            p->grounded = true;
-            p->y = ground + WHEEL;
-            p->angle = cosf(p->angle) >= 0 ? 0 : PI;
-            return EV_LAND;
-        }
+        float dir = cosf(p->angle) >= 0 ? 1 : -1;
+        float sink = -sinf(p->angle) * p->speed;                /* how fast it is coming down */
         p->y = ground + WHEEL;
-        return EV_CRASH;
+        if (p->isEnemy || !onStrip || !plane_upright(p) || p->stalled || fabsf(sinf(p->angle)) > LAND_NOSE || sink > LAND_SINK * 1.5f)
+            return EV_CRASH;
+        if ((p->speed > LAND_SPEED || sink > LAND_SINK) && p->speed * BOUNCE_KEEP > V_TAKEOFF) {
+            float up = clampf(0.10f + sink / p->speed * 0.5f, 0.12f, 0.30f);
+            p->angle = dir > 0 ? up : PI - up;
+            p->speed *= BOUNCE_KEEP;
+            p->y += 1;
+            p->hop = 2;
+            return EV_BOUNCE;
+        }
+        p->grounded = true;
+        p->hop = 0;
+        p->angle = dir > 0 ? 0 : PI;
+        return EV_LAND;
     }
     return EV_NONE;
 }

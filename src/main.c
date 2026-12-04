@@ -129,6 +129,7 @@ int main(int argc, char **argv) {
     rlDisableBackfaceCulling();         /* shapes get mirrored when a plane flips over */
 
     if (iconMode) { render_icon(argv[2]); CloseWindow(); return 0; }
+    if (!shot) screen_toggle();                  /* start full screen; F switches; pictures keep the 1280x720 window */
     if (!shot) sound_init();
     LoadBest();
     game_new(&game, 1);
@@ -146,6 +147,8 @@ int main(int argc, char **argv) {
         if (dt > 0.05f) dt = 0.05f;
 
         if (IsKeyPressed(KEY_S)) sound_toggle();
+        if (IsKeyPressed(KEY_F) && !shot) screen_toggle();
+        screen_tend();
         char found[4][16];
         int numFound = 0;
         const char *status = "";
@@ -188,10 +191,11 @@ int main(int argc, char **argv) {
             }
             if (net) status = net_joining(net) ? "connecting..." : net_failed(net) ? "no answer" : "";
         } else if (role == GUEST) {
-            /* the host flies the game; send the controls over and show what comes back */
+            /* the host flies the game: send the controls over, take what comes back, and fly on from
+               there through the frames the host has yet to hear about */
             Input in = shot ? DemoInput(frame, 1) : ReadInput();
-            net_send(net, &in, sizeof in, false);
-            net_recv_state(net, &game);
+            net_send_input(net, &in, dt);
+            net_predict(net, &game, net_recv_state(net, &game));
             game_camera(&game, 1, dt);
             if (net_dropped(net)) ToMenu("The host has left the game.");
             else if (IsKeyPressed(KEY_ESCAPE)) ToMenu("");
@@ -201,6 +205,7 @@ int main(int argc, char **argv) {
                 game_drop_pilot(&game, 1);
             }
             bool alone = game.numPilots == 1;
+            Input mine = { 0 };
             if (IsKeyPressed(KEY_P) && alone && game.state != ST_OVER) paused = !paused;
             if (IsKeyPressed(KEY_ESCAPE)) { NoteScore(); ToMenu(""); }
             else if (game.state == ST_OVER) {
@@ -209,11 +214,12 @@ int main(int argc, char **argv) {
             } else if (!paused) {
                 Input ins[MAX_PILOTS] = { ReadInput(), { 0 } };
                 if (shot) { dt = 1 / 60.0f; ins[0] = DemoInput(frame, 0); }
-                if (net) { net_recv_input(net, &remote); ins[1] = remote; }
+                if (net) { net_recv_input(net, &remote, dt); ins[1] = remote; }
                 game_update(&game, ins, dt);
                 game_camera(&game, 0, dt);
+                mine = ins[0];
             }
-            if (net) net_send_state(net, &game);                /* every frame, so the guest sees a game over too */
+            if (net) net_send_state(net, &game, &mine);         /* every frame, so the guest sees a game over too */
         }
         int me = role == GUEST ? 1 : 0;
         sound_frame(&game, me, screen == SCR_PLAY && !paused && game.state != ST_OVER);

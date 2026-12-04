@@ -378,14 +378,15 @@ void render_menu(int best, const char *notice) {
         { "Z  or  Down", "less throttle" },                       { "Space", "machine gun" },
         { "B", "drop a bomb" },                                   { "H", "fly home and land by itself" },
         { "S", "sound on or off" },                               { "P / Esc", "pause / back to this menu" },
+        { "F", "full screen or a window" },
     };
-    DrawRectangle(SCREEN_W / 2 - 330, 384, 660, 150, (Color){ 30, 32, 42, 215 });
-    for (int i = 0; i < 10; i++) {
+    DrawRectangle(SCREEN_W / 2 - 330, 384, 660, 176, (Color){ 30, 32, 42, 215 });
+    for (int i = 0; i < 11; i++) {
         int x = SCREEN_W / 2 - 312 + (i % 2) * 330, y = 398 + (i / 2) * 26;
         DrawText(keys[i][0], x, y, 10, (Color){ 250, 214, 150, 255 });
         DrawText(keys[i][1], x + 92, y, 10, C_INK);
     }
-    TextCentred("Stop on your own runway with the throttle closed to refuel, rearm and repair.", 552, 10, C_INK);
+    TextCentred("Stop on your own runway with the throttle closed to refuel, rearm and repair.", 578, 10, C_INK);
 }
 
 /* ---------- app icon: ./wings --icon out.png draws a 1024x1024 PNG ---------- */
