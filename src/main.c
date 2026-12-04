@@ -83,6 +83,7 @@ int main(int argc, char **argv) {
     SetTargetFPS(60);
     rlDisableBackfaceCulling();         /* shapes get mirrored when a plane flips over */
 
+    if (!shot) sound_init();
     LoadBest();
     game_new(&game, false);
     if (shot && shotFrames > 5) screen = SCR_PLAY;      /* five frames or fewer pictures the menu */
@@ -92,6 +93,7 @@ int main(int argc, char **argv) {
         float dt = GetFrameTime();
         if (dt > 0.05f) dt = 0.05f;
 
+        if (IsKeyPressed(KEY_S)) sound_toggle();
         if (screen == SCR_MENU) {
             /* the menu sits over a slow pan along the landscape */
             game.time += dt;
@@ -111,9 +113,10 @@ int main(int argc, char **argv) {
                 Input in = ReadInput();
                 if (shot) { dt = 1 / 60.0f; in = DemoInput(frame); }
                 game_update(&game, in, dt);
-                game.sfx = 0;
             }
         }
+        sound_frame(&game, screen == SCR_PLAY && !paused && game.state != ST_OVER);
+        game.sfx = 0;
 
         Camera2D cam = FitCamera();
         BeginDrawing();
@@ -126,12 +129,14 @@ int main(int argc, char **argv) {
             if (game.state == ST_OVER) render_overlay("GAME OVER", TextFormat("score %d    Enter to fly again, Esc for the menu", game.score));
             else if (paused) render_overlay("PAUSED", "P to carry on, Esc for the menu");
         }
+        if (!sound_on()) DrawText("SOUND OFF", SCREEN_W - 96, 14, 10, RAYWHITE);
         EndMode2D();
         DrawBars(cam);
         EndDrawing();
         if (shot && ++frame == shotFrames) { TakeScreenshot(shot); break; }
     }
     NoteScore();
+    sound_close();
     CloseWindow();
     return 0;
 }

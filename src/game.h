@@ -139,6 +139,13 @@ void render_hud(const Game *g, int highScore);
 void render_menu(const Game *g, const int best[2], int choice);
 void render_overlay(const char *title, const char *hint);
 
+/* ---------- sound ---------- */
+void sound_init(void);
+void sound_close(void);
+void sound_toggle(void);
+bool sound_on(void);
+void sound_frame(const Game *g, bool flying);
+
 int selftest(void);
 
 #endif
