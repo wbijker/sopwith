@@ -183,8 +183,14 @@ static void TankGun(Game *g, Target *t, float dt) {
     float want = PI * 0.75f;
     bool inRange = p->alive && !p->grounded && dy > 30 && dist < range;
     if (inRange) {
-        float lead = dist / shellV;
-        want = atan2f(dy + sinf(p->angle) * p->speed * lead, dx + cosf(p->angle) * p->speed * lead);
+        /* aim where the player will be, and above it by as much as the shell will have fallen */
+        float lead = dist / shellV, ax = dx, ay = dy;
+        for (int n = 0; n < 3; n++) {
+            ax = dx + cosf(p->angle) * p->speed * lead;
+            ay = dy + sinf(p->angle) * p->speed * lead + 0.5f * SHOT_G * lead * lead;
+            lead = fminf(hypotf(ax, ay) / shellV, 2.5f);
+        }
+        want = atan2f(ay, ax);
         want = clampf(want, 0.15f, PI - 0.15f);
     }
     t->aim += clampf(angdiff(want, t->aim), -1.6f * dt, 1.6f * dt);
@@ -215,9 +221,10 @@ static void UpdateBullets(Game *g, float dt) {
     for (int i = 0; i < MAX_BULLETS; i++) {
         Bullet *b = &g->bullets[i];
         if (!b->live) continue;
+        if (b->hostile) b->vy -= SHOT_G * dt;       /* enemy shot arcs over and comes back to earth */
         b->x += b->vx * dt;
         b->y += b->vy * dt;
-        /* a shot never runs out of puff: it goes on until it hits something or leaves the world */
+        /* a player's shot never runs out of puff: it goes on until it hits something or leaves the world */
         if (b->x < 0 || b->x > WORLD_W || b->y > CEILING + 120) { b->live = false; continue; }
         if (b->y < world_height(&g->world, b->x)) {
             if (world_water(&g->world, b->x)) Splash(g, b->x, world_height(&g->world, b->x), 0.3f);

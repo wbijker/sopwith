@@ -60,7 +60,8 @@ static PlaneCtl Think(Game *g, Plane *e, int index, float dt) {
 
     if (hunt) {
         float lead = dist / (ENEMY_BULLET_V + e->speed) * skill;           /* aim where the player will be */
-        float ax = pl->x + cosf(pl->angle) * pl->speed * lead, ay = pl->y + sinf(pl->angle) * pl->speed * lead;
+        float fall = dist / (ENEMY_BULLET_V + e->speed);                    /* and a little high: the shot drops on the way */
+        float ax = pl->x + cosf(pl->angle) * pl->speed * lead, ay = pl->y + sinf(pl->angle) * pl->speed * lead + 0.5f * SHOT_G * fall * fall;
         des = atan2f(ay - e->y, ax - e->x);
         side = ax >= e->x ? 1 : -1;
         e->throttle = 0.75f + 0.2f * skill;

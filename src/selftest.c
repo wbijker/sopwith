@@ -270,6 +270,16 @@ static void TestWeapons(void) {
     Run((Input){ 0 }, 3);
     CHECK(shot >= 0 && !g.bullets[shot].live, "a bullet should stop once it is out of bounds");
 
+    /* an enemy's shot falls as it flies, and comes down long before the edge of the world */
+    p = Airborne(1000, 900, 0, 200);                                /* well out of the way */
+    memset(g.bullets, 0, sizeof g.bullets);
+    float by = world_height(&g.world, 4000) + 600;
+    g.bullets[0] = (Bullet){ 4000, by, ENEMY_BULLET_V, 0, true, true };
+    Run((Input){ .pitch = 0.2f }, 1);
+    CHECK(g.bullets[0].live && g.bullets[0].y < by - 50 && g.bullets[0].vy < -100, "an enemy bullet should be falling after a second");
+    Run((Input){ .pitch = 0.2f }, 5);
+    CHECK(!g.bullets[0].live, "an enemy bullet should have come down within six seconds");
+
     /* clearing every target wins the round, but the next waits until the plane is home and stopped */
     p = Airborne(3000, 400, PI, 200);
     static World before;

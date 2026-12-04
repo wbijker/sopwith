@@ -90,7 +90,8 @@ typedef struct {
 /* ---------- shots and effects ---------- */
 #define BULLET_V       640.0f           /* how fast a player's shot leaves the gun */
 #define ENEMY_BULLET_V 440.0f           /* an enemy plane's is slower: there is time to see it coming */
-#define MAX_BULLETS 256                 /* shots fly until they hit something or leave the world */
+#define SHOT_G         150.0f           /* enemy shot and shell fall as they fly, and come down in the end */
+#define MAX_BULLETS 256                 /* a player's shots fly until they hit something or leave the world */
 #define MAX_BOMBS   8
 #define MAX_PARTS   600
 #define AMMO_MAX    240
