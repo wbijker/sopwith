@@ -71,7 +71,8 @@ static PlaneCtl Think(Game *g, Plane *e, int index, float dt) {
     } else {
         if (e->x < 1500) side = 1;
         if (e->x > WORLD_W - 350) side = -1;
-        float want = world_height(w, e->x + side * 150) + 300 + 60 * sinf(g->time * 0.5f + index * 2);
+        /* over the highest ground coming up, so a tall ridge is climbed in good time */
+        float want = world_rise(w, e->x, side, 600) + 300 + 60 * sinf(g->time * 0.5f + index * 2);
         des = atan2f(want - e->y, side * 300);
         e->throttle = 0.7f;
     }
@@ -79,8 +80,11 @@ static PlaneCtl Think(Game *g, Plane *e, int index, float dt) {
     /* turn round over the top rather than through the ground */
     if (facing * side < 0 && e->y - world_height(w, e->x) < 420) des = side > 0 ? 1.0f : PI - 1.0f;
     /* pull up for rising ground, ease off under the ceiling, and dive a little when slow */
-    float ahead = world_rise(w, e->x, facing, 300);
-    if (e->y + sinf(e->angle) * 170 - ahead < 70 || e->y - world_height(w, e->x) < 60) des = facing > 0 ? 0.6f : PI - 0.6f;
+    float ahead = world_rise(w, e->x, facing, 400);
+    if (e->y + sinf(e->angle) * 170 - ahead < 70 || e->y - world_height(w, e->x) < 60) {
+        des = facing > 0 ? 0.6f : PI - 0.6f;
+        e->throttle = 1;                /* and with everything the engine has */
+    }
     else if (e->speed < 125 && sinf(des) > 0.1f) des = facing > 0 ? -0.15f : PI + 0.15f;
     if (e->y > CEILING - 100 && sinf(des) > 0) des = facing > 0 ? -0.2f : PI + 0.2f;
 

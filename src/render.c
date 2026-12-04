@@ -341,6 +341,10 @@ void render_world(const Game *g) {
         if (g->pilots[i].active && g->pilots[i].plane.alive)
             DrawBiplane(&g->pilots[i].plane, (Color){ 232, 220, 190, 255 }, (Color){ 244, 238, 220, 255 }, i ? C_TRIM_2 : C_TRIM_1);
     DrawParticles(g);
+    if (g->fade > 0) {                  /* between rounds the view goes dark and comes back on the new landscape */
+        float f = clampf(g->fade, 0, 1);
+        DrawRectangle(0, 0, SCREEN_W, SCREEN_H, Fade(BLACK, f * f * (3 - 2 * f)));
+    }
 }
 
 /* ---------- the instrument strip ---------- */
@@ -418,7 +422,7 @@ void render_hud(const Game *g, int me, int highScore) {
     DrawText("SCORE", x, VIEW_H + 14, 10, C_DIM);
     DrawText(TextFormat("%06d", g->score), x, VIEW_H + 26, 30, C_INK);
     DrawText(TextFormat("BEST %06d", highScore > g->score ? highScore : g->score), x, VIEW_H + 60, 10, C_DIM);
-    DrawText(TextFormat("ROUND %d", g->round), x, VIEW_H + 76, 10, C_DIM);
+    DrawText(TextFormat("ROUND %d OF %d", g->round, LEVELS), x, VIEW_H + 76, 10, C_DIM);
     DrawText("LIVES", x + 150, VIEW_H + 14, 10, C_DIM);
     for (int i = 0; i < pl->lives; i++) {                        /* little planes */
         float lx = x + 152 + i * 26, ly = VIEW_H + 36;

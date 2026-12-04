@@ -236,7 +236,7 @@ int main(int argc, char **argv) {
         else {
             render_hud(&game, me, best);
             if (game.state == ST_OVER)
-                render_overlay("GAME OVER", role == GUEST ? TextFormat("score %d    waiting for the host to start again, Esc to leave", game.score)
+                render_overlay(game.won ? "VICTORY" : "GAME OVER", role == GUEST ? TextFormat("score %d    waiting for the host to start again, Esc to leave", game.score)
                                                           : TextFormat("score %d    Enter to fly again, Esc for the menu", game.score));
             else if (paused) render_overlay("PAUSED", "P to carry on, Esc for the menu");
         }

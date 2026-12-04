@@ -36,7 +36,7 @@ typedef struct {
 #define MAX_LAKES 5
 #define MAX_ROCKS 24
 typedef struct {
-    int   level;                        /* the round this landscape was made for: each is rougher than the last */
+    int   level;                        /* the round this landscape was made for: each is harder than the last */
     float h[TERRAIN_N];                 /* ground height every TERRAIN_STEP units; under a lake, its bed */
     float homeX, homeY, stripHalf;      /* the home airstrip: centre, level, half its length */
     int   numTargets;                   /* where the enemy's targets stand */
@@ -48,10 +48,11 @@ typedef struct {
     float lakeX[MAX_LAKES], lakeHalf[MAX_LAKES], lakeY[MAX_LAKES];     /* centre, half its width, water level */
 } World;
 
-void  world_init(World *w, int level);                  /* the same landscape every time for the same level */
+void  world_init(World *w, int level);                  /* a whole new landscape for each level, the same every time it is made */
 float world_height(const World *w, float x);            /* the top of whatever is there: ground, or water */
 bool  world_water(const World *w, float x);
 bool  world_rocky(const World *w, float x);
+bool  world_field(const World *w, float x);             /* on the home airfield: ground a plane can land and roll on */
 float world_rise(const World *w, float x, float dir, float reach);
 
 /* ---------- planes ---------- */
@@ -105,6 +106,7 @@ enum { SFX_GUN = 1, SFX_DROP = 2, SFX_BOOM = 4, SFX_HIT = 8, SFX_LAND = 16, SFX_
 
 /* ---------- the game ---------- */
 enum { ST_PLAY, ST_OVER };
+#define LEVELS 8                        /* rounds in a game, each with its own fixed landscape; clear the last to win */
 #define MAX_PILOTS 2                    /* one flying alone, or two over the network on the same side */
 
 /* A player: their plane and everything that belongs to them alone. */
@@ -142,6 +144,8 @@ typedef struct {
     int      state;                     /* ST_... */
     bool     cleared;                   /* every target is gone: the round ends once everyone has landed */
     float    roundTimer;                /* then counts down to the next round */
+    bool     won;                       /* the last round is cleared and everyone is home: the game is over, and won */
+    float    fade;                      /* 0..1: the view goes dark on the old landscape and comes up on the new */
     float    shake;                     /* screen shake after a blast, fading */
     unsigned sfx, rng;
     float time;

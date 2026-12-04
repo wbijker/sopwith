@@ -13,9 +13,11 @@
 #define ACCEL      90.0f
 #define DRAG       50.0f
 #define V_TAKEOFF  105.0f
-#define LAND_NOSE  0.45f                /* sine of the steepest nose angle the wheels will take */
+#define LAND_NOSE  0.55f                /* sine of the steepest nose angle the wheels will take */
 #define LAND_SPEED 200.0f               /* faster than this, or sinking faster than LAND_SINK, it bounces */
 #define LAND_SINK  95.0f
+#define HARD_SINK  190.0f               /* and sinking faster than this nothing saves it */
+#define ROLL_OFF   90.0f                /* rolling off the airfield slower than this, it just stops */
 #define ROCKS_KEEP 0.62f                /* and what rocks leave */
 #define BOUNCE_KEEP 0.8f                /* the share of its speed a bounce leaves */
 
@@ -46,18 +48,19 @@ int plane_step(Plane *p, const World *w, PlaneCtl c, bool engine, float dt) {
         if (c.flip && p->speed < 15) dir = -dir;                /* standing still: turn round */
         p->angle = dir > 0 ? 0 : PI;
         p->flipped = dir < 0;
-        p->x += dir * p->speed * dt;
+        float nx = p->x + dir * p->speed * dt;
+        bool  off = !world_field(w, nx);                        /* the airfield ends here */
+        if (!off || p->speed > ROLL_OFF) p->x = nx;
         p->y = world_height(w, p->x) + WHEEL;
+        if (off) {
+            if (p->speed > ROLL_OFF) return EV_CRASH;
+            p->speed = 0;
+            return EV_NONE;
+        }
         if (p->speed >= V_TAKEOFF && c.pitch * dir > 0) {       /* pull back to lift off */
             p->grounded = false;
             p->angle += dir * 0.1f;
             p->y += 2;
-            return EV_NONE;
-        }
-        if (fabsf(p->x - w->homeX) > w->stripHalf) {            /* ran off the end of the runway */
-            if (p->speed > 70) return EV_CRASH;
-            p->x = clampf(p->x, w->homeX - w->stripHalf, w->homeX + w->stripHalf);
-            p->speed = 0;
         }
         return EV_NONE;
     }
@@ -101,21 +104,22 @@ int plane_step(Plane *p, const World *w, PlaneCtl c, bool engine, float dt) {
     float ground = world_height(w, p->x);
     if (p->y - WHEEL <= ground) {
         /* Wheels down and not too steep, a plane gets away with touching the ground. On its own
-           runway it lands, or coming in too fast or too hard it bounces back into the air a little
-           slower. Anywhere else there is no landing, but with speed enough to stay flying it
-           bounces off just the same. Steepness is against the lie of the ground, so a hillside
-           counts as it slopes. */
-        bool onStrip = fabsf(p->x - w->homeX) < w->stripHalf;
+           airfield it lands, or coming in too fast or too hard it bounces back into the air a little
+           slower. A stall there is forgiven too if it came so low that the nose has hardly begun to
+           drop: the plane just sits down. Anywhere else there is no landing, but with speed enough
+           to stay flying it bounces off just the same. Steepness is against the lie of the ground,
+           so a hillside counts as it slopes. */
+        bool onStrip = fabsf(p->x - w->homeX) < w->stripHalf, field = world_field(w, p->x);
         float dir = cosf(p->angle) >= 0 ? 1 : -1;
         float slope = onStrip ? 0 : atan2f(world_height(w, p->x + 8) - world_height(w, p->x - 8), 16);
         float into = -sinf(p->angle - slope);                   /* sine of the angle it meets the ground at */
         float sink = into * p->speed;                           /* how fast it is coming down onto it */
-        bool flyable = p->speed * BOUNCE_KEEP > V_TAKEOFF;
+        bool flyable = p->speed * BOUNCE_KEEP > V_TAKEOFF && !p->stalled;
         p->y = ground + WHEEL;
         if (world_water(w, p->x)) return EV_CRASH;              /* there is no bouncing off a lake */
-        if (p->isEnemy || !plane_upright(p) || p->stalled || into > LAND_NOSE || sink > LAND_SINK * 1.5f || (!onStrip && !flyable))
+        if (p->isEnemy || !plane_upright(p) || into > LAND_NOSE || sink > HARD_SINK || (!field && !flyable))
             return EV_CRASH;
-        if (!onStrip && world_rocky(w, p->x)) {                 /* boulders: flung up nose-high, a lot slower, and all over the place */
+        if (!field && world_rocky(w, p->x)) {                   /* boulders: flung up nose-high, a lot slower, and all over the place */
             if (p->speed * ROCKS_KEEP < V_STALL + 10) return EV_CRASH;
             p->angle = angdiff(dir > 0 ? slope + 0.5f : PI + slope - 0.5f, 0);
             p->speed *= ROCKS_KEEP;
@@ -123,14 +127,15 @@ int plane_step(Plane *p, const World *w, PlaneCtl c, bool engine, float dt) {
             p->wobble = 1.6f;
             return EV_ROCKS;
         }
-        if (!onStrip || ((p->speed > LAND_SPEED || sink > LAND_SINK) && flyable)) {
+        if (!field || ((p->speed > LAND_SPEED || sink > LAND_SINK) && flyable)) {
             float up = clampf(0.10f + into * 0.5f, 0.12f, 0.30f);
             p->angle = angdiff(dir > 0 ? slope + up : PI + slope - up, 0);
             p->speed *= BOUNCE_KEEP;
             p->y += 1;
-            p->hop = onStrip ? 2 : 0;   /* over the runway the nose settles for another go; elsewhere the pilot flies it off */
+            p->hop = field ? 2 : 0;     /* over the airfield the nose settles for another go; elsewhere the pilot flies it off */
             return EV_BOUNCE;
         }
+        p->stalled = false;
         p->grounded = true;
         p->hop = 0;
         p->angle = dir > 0 ? 0 : PI;

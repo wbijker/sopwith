@@ -26,11 +26,13 @@ release builds.
 
 Destroy every target (huts, fuel depots, factories, tanks and the gunboats on the lakes) to clear
 the round, then fly home: the next round starts only once you have landed and stopped, and in a
-two-player game once both of you have. Each round has a landscape of its own, taller, steeper
-and more broken than the last up to the eighth, with more lakes, rocks and birds and quicker
-guns. The first two rounds have no enemy planes; one joins in round three and a second in round
-five, and they get sharper each round. There is no last round: play for the best score, which
-is saved.
+two-player game once both of you have. The view then fades out and comes up again on the next
+round's map. There are eight rounds, each with a whole map of its own that is the same every time
+you play it, and each harder than the last: higher peaks and more of them, steeper and more
+broken ground, wider lakes, a shorter runway in a tighter valley, more rocks and birds and
+quicker guns. The first two rounds have no enemy planes; one joins in round three and a second in round
+five, and they get sharper each round. Clear the eighth and land to win; the best score is
+saved.
 
 | Key | Action |
 | --- | --- |
@@ -57,8 +59,10 @@ Things to know:
   flipped. Too fast or too hard and the plane **bounces**: it hops back into the air a little
   slower and settles again by itself if you leave the nose alone, so start early on the runway.
   Open ground and hillsides bounce you too, as long as you touch wheels-down, shallow to the
-  slope and fast enough to keep flying, but you can only land on the runway. A steep dive, a
-  stall or wheels-up is still a crash. Stop with the throttle closed and the ground crew refuel,
+  slope and fast enough to keep flying, but you can only land on the airfield: the runway and
+  the level ground just off its ends. The wheels forgive a good deal there, including running
+  out of speed a little above the ground, and rolling slowly off the end only stops you. A steep
+  dive, a stall from any height or wheels-up is still a crash. Stop with the throttle closed and the ground crew refuel,
   rearm and repair you.
 - **Lakes** cannot be bounced off or landed on: touch the water and the plane is lost.
 - **Rocks** lie on stretches of open ground. Touch down on them and the plane is flung up

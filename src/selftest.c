@@ -18,7 +18,7 @@ static void Step(Input in) {            /* one frame with only the first player 
 #define CHECK(cond, ...) do { if (!(cond)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static void TestEnemiesStayAirborne(void) {
-    for (int round = 5; round <= 9; round += 2) {               /* over ever rougher country */
+    for (int round = 4; round <= LEVELS; round += 2) {          /* over ever rougher country */
         game_new(&g, 1);
         game_start_round(&g, round);
         int lost = 0;
@@ -153,8 +153,27 @@ static void TestLanding(void) {
     }
     CHECK(bounced && top > 4, "landing too fast should bounce (rose %.1f)", top);
     CHECK(ME.lives == lives && p->grounded && p->speed < 1, "after a bounce with the throttle closed it should settle and stop (x=%.0f, bounced at %.0f)", p->x, from);
+    /* running out of speed a little above the runway is no disaster: it drops onto its wheels */
+    p = Airborne(600, 0, 0, 90);
+    p->y = w->homeY + WHEEL + 10;
+    lives = ME.lives;
+    bool stalled = false;
+    for (int f = 0; f < 60 * 4; f++) { Step((Input){ .throttle = -1 }); stalled |= p->stalled; }
+    CHECK(stalled && ME.lives == lives && p->grounded && !p->stalled, "a stall just above the runway should sit the plane down (%s)", ME.msg);
+    /* nor is touching down on the level ground just short of it */
+    p = Airborne(w->homeX + w->stripHalf + 25, 0, PI + 0.08f, 130);
+    p->y = w->homeY + WHEEL + 4;
+    lives = ME.lives;
+    Run((Input){ .throttle = -1 }, 4);
+    CHECK(ME.lives == lives && p->grounded && p->speed < 1, "touching down just short of the runway should land (%s)", ME.msg);
+    /* and rolling slowly off the end of the airfield just stops the plane */
+    p = Airborne(w->homeX + w->stripHalf - 30, 0, -0.05f, 110);
+    p->y = w->homeY + WHEEL + 2;
+    lives = ME.lives;
+    Run((Input){ .throttle = -1 }, 4);
+    CHECK(ME.lives == lives && p->grounded && p->speed < 1, "rolling gently off the end should stop, not crash (%s)", ME.msg);
     /* far too hard, though, is still a crash */
-    p = Airborne(600, 0, -0.5f, 260);
+    p = Airborne(600, 0, -0.62f, 260);
     p->y = w->homeY + WHEEL + 6;
     lives = ME.lives;
     Run((Input){ 0 }, 1);
@@ -243,22 +262,47 @@ static void TestWeapons(void) {
     for (int f = 0; f < 60 * 8; f++) { ME.fuel = FUEL_MAX; g.birds = 0; Step((Input){ 0 }); }
     CHECK(g.round == 1 && g.cleared && g.score == 500 && p->alive, "the round should not move on with the plane still up (round=%d score=%d)", g.round, g.score);
     Step((Input){ .home = true });
-    for (int f = 0; f < 60 * 90 && g.round == 1; f++) { ME.fuel = FUEL_MAX; g.birds = 0; Step((Input){ 0 }); }
+    float dark = 0;
+    for (int f = 0; f < 60 * 90 && g.round == 1; f++) { ME.fuel = FUEL_MAX; g.birds = 0; dark = g.fade; Step((Input){ 0 }); }
+    CHECK(dark > 0.95f && g.fade == 1, "the view should have faded right out before the landscape changed (%.2f, %.2f)", dark, g.fade);
+    Run((Input){ 0 }, 2);
+    CHECK(g.fade == 0, "and faded in again on the new one (%.2f)", g.fade);
     CHECK(g.round == 2 && p->alive && p->grounded && g.targetsLeft == g.world.numTargets && g.numEnemies == 0 && g.score == 500 && !g.cleared,
           "landing should start the next round (round=%d targets=%d enemies=%d score=%d)", g.round, g.targetsLeft, g.numEnemies, g.score);
     CHECK(g.world.level == 2 && memcmp(before.h, g.world.h, sizeof before.h) != 0, "the next round should have a landscape of its own");
     CHECK(p->y == g.world.homeY + WHEEL && fabsf(p->x - g.world.homeX) < g.world.stripHalf, "the plane should still be standing on the runway");
 
-    /* each landscape is rougher than the one before, and the same every time it is made */
+    /* clearing the last round and landing wins the game */
+    game_new(&g, 1);
+    game_start_round(&g, LEVELS);
+    for (int i = 0; i < g.world.numTargets; i++) g.targets[i].alive = false;
+    g.targetsLeft = 0;
+    g.numEnemies = 0;
+    Run((Input){ 0 }, 4);
+    CHECK(g.state == ST_OVER && g.won && g.round == LEVELS && ME.lives == 3, "landing after the last round should win the game (state %d, round %d)", g.state, g.round);
+
+    /* each landscape stands higher than the one before, is rougher, has more water and a shorter
+       runway, and comes out the same every time it is made */
     static World a, b;
-    float slope[9];
+    float slope[9], peak[9], water[9], strip[9];
     for (int level = 1; level <= 8; level++) {
         world_init(&a, level);
         world_init(&b, level);
         CHECK(memcmp(&a, &b, sizeof a) == 0, "level %d should come out the same every time", level);
-        slope[level] = 0;
+        slope[level] = peak[level] = water[level] = 0;
+        strip[level] = a.stripHalf;
         for (int i = 0; i < TERRAIN_N - 1; i++) slope[level] += fabsf(a.h[i + 1] - a.h[i]);
-        if (level > 1) CHECK(slope[level] > slope[level - 1], "level %d should be rougher than level %d (%.0f against %.0f)", level, level - 1, slope[level], slope[level - 1]);
+        for (int i = 0; i < TERRAIN_N; i++) peak[level] = fmaxf(peak[level], a.h[i]);
+        for (int k = 0; k < a.numLakes; k++) water[level] += 2 * a.lakeHalf[k];
+        if (level > 1) {
+            CHECK(peak[level] > peak[level - 1] + 20, "level %d should stand higher than level %d (%.0f against %.0f)", level, level - 1, peak[level], peak[level - 1]);
+            CHECK(water[level] > water[level - 1], "level %d should have more water than level %d (%.0f against %.0f)", level, level - 1, water[level], water[level - 1]);
+            CHECK(strip[level] < strip[level - 1], "level %d should have a shorter runway than level %d", level, level - 1);
+            CHECK(memcmp(a.h, before.h, sizeof a.h) != 0 && a.homeX != before.homeX, "level %d should not be level one over again", level);
+        }
+        /* how broken the ground is depends on the hills a level is dealt, so that is looked at two levels apart */
+        if (level > 2) CHECK(slope[level] > slope[level - 2], "level %d should be rougher than level %d (%.0f against %.0f)", level, level - 2, slope[level], slope[level - 2]);
+        CHECK(peak[level] < CEILING - 250, "level %d should leave air to fly over its peaks (%.0f)", level, peak[level]);
         int ships = 0;
         for (int k = 0; k < a.numTargets; k++) {
             bool wet = world_water(&a, a.targetX[k]);

@@ -5,6 +5,8 @@
 
 #define BULLET_V   640.0f
 #define BOMB_G     320.0f
+#define FADE_OUT   0.9f                 /* seconds for the view to go dark at the end of a round */
+#define FADE_IN    1.3f                 /* and to come up again on the next */
 #define BLAST_R    38.0f                /* how far to the side of a target a bomb can land and still wreck it */
 
 /* ---------- small helpers ---------- */
@@ -441,7 +443,7 @@ void game_camera(Game *g, int me, float dt) {
     if (!p->alive) return;
     float tx = p->x - SCREEN_W * 0.5f + cosf(p->angle) * p->speed * 0.7f;
     float ty = p->y - VIEW_H * 0.45f;
-    float k = clampf(4 * dt, 0, 1);
+    float k = g->fade > 0.85f ? 1 : clampf(4 * dt, 0, 1);       /* in the dark between rounds it goes straight there */
     g->camX += (tx - g->camX) * k;
     g->camY += (ty - g->camY) * k;
     g->camX = clampf(g->camX, 0, WORLD_W - SCREEN_W);
@@ -476,11 +478,12 @@ void game_new(Game *g, int pilots) {
 }
 
 /* A round is won when every target is gone, but the next does not start until everyone still
-   in the game is back on the runway and standing still. */
+   in the game is back on the runway and standing still. Then the view fades out, the next
+   round's landscape is made while it is dark, and it fades in again. */
 static void EndOfRound(Game *g, float dt) {
     if (!g->cleared) {
         g->cleared = true;
-        g->roundTimer = 2.5f;
+        g->roundTimer = 1.5f;
         g->score += 500 * g->round;
         g->sfx |= SFX_CLEAR;
         char text[48];
@@ -498,14 +501,25 @@ static void EndOfRound(Game *g, float dt) {
     for (int i = 0; i < MAX_PILOTS; i++) {
         Pilot *pl = &g->pilots[i];
         if (!pl->active || !pl->plane.alive || pl->msgTimer > 0.3f) continue;
-        Say(pl, !down[i] ? "LAND TO START THE NEXT ROUND" : all ? "GET READY" : "WAITING FOR YOUR WINGMAN TO LAND", 0.8f);
+        Say(pl, !down[i] ? (g->round >= LEVELS ? "LAND TO FINISH THE JOB" : "LAND TO START THE NEXT ROUND") : g->round >= LEVELS ? "" : all ? "GET READY" : "WAITING FOR YOUR WINGMAN TO LAND", 0.8f);
     }
-    if (!all) g->roundTimer = 2.5f;
-    else if ((g->roundTimer -= dt) <= 0) {
+    if (!all) {                         /* someone has taken off again: the view comes back */
+        g->roundTimer = 1.5f;
+        g->fade = fmaxf(0, g->fade - dt / FADE_IN);
+    } else if ((g->roundTimer -= dt) > 0) {
+    } else if (g->round >= LEVELS) {    /* that was the last of them */
+        g->won = true;
+        g->state = ST_OVER;
+        SayAll(g, "", 0);
+    } else if ((g->fade += dt / FADE_OUT) >= 1) {
+        /* dark: put the new landscape in place, and everyone on its runway */
+        g->fade = 1;
         game_start_round(g, g->round + 1);
+        for (int i = 0; i < MAX_PILOTS; i++)
+            if (g->pilots[i].active && g->pilots[i].plane.alive) ResetPilot(g, &g->pilots[i]);
         char text[48];
         snprintf(text, sizeof text, "ROUND %d", g->round);
-        SayAll(g, text, 2.5f);
+        SayAll(g, text, 3);
     }
 }
 
@@ -520,6 +534,7 @@ void game_update(Game *g, const Input in[MAX_PILOTS], float dt) {
     }
     if (!anyLeft && g->state == ST_PLAY) { g->state = ST_OVER; SayAll(g, "GAME OVER", 1e9f); }
     if (g->targetsLeft == 0 && g->state != ST_OVER) EndOfRound(g, dt);
+    else if (g->fade > 0) g->fade = fmaxf(0, g->fade - dt / FADE_IN);
     for (int i = 0; i < MAX_PILOTS; i++) {
         Pilot *pl = &g->pilots[i];
         if (!pl->plane.alive && pl->deadTimer > 0 && pl->lives == 0) pl->deadTimer -= dt;     /* the last wreck burns out */
