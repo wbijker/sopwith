@@ -50,7 +50,7 @@ static void Say(Game *g, const char *text, float secs) {
 }
 
 /* ---------- the player ---------- */
-int game_max_hp(const Game *g) { return g->expert ? 3 : 4; }       /* bullet hits a plane can take */
+int game_max_hp(const Game *g) { (void)g; return 3; }            /* bullet hits a plane can take */
 
 /* Put the player's plane back on the runway, engine idling, facing the enemy, fully loaded. */
 static void ResetPlayer(Game *g) {
@@ -132,13 +132,13 @@ static void TankGun(Game *g, Target *t, float dt) {
     const Plane *p = &g->player;
     float gx = t->x, gy = t->y + targetH[T_TANK] - 5;
     float dx = p->x - gx, dy = p->y - gy, dist = hypotf(dx, dy);
-    float range = g->expert ? 560 : 420;
+    const float range = 560;
     const float shellV = 330;
     t->cd -= dt;
     float want = PI * 0.75f;
     bool inRange = p->alive && !p->grounded && dy > 30 && dist < range;
     if (inRange) {
-        float lead = dist / shellV * (g->expert ? 1.0f : 0.5f);
+        float lead = dist / shellV;
         want = atan2f(dy + sinf(p->angle) * p->speed * lead, dx + cosf(p->angle) * p->speed * lead);
         want = clampf(want, 0.15f, PI - 0.15f);
     }
@@ -146,7 +146,7 @@ static void TankGun(Game *g, Target *t, float dt) {
     if (inRange && t->cd <= 0 && fabsf(angdiff(want, t->aim)) < 0.08f) {
         SpawnBullet(g, gx + cosf(t->aim) * 22, gy + sinf(t->aim) * 22, cosf(t->aim) * shellV, sinf(t->aim) * shellV, 1.7f, true);
         Emit(g, P_SMOKE, gx + cosf(t->aim) * 24, gy + sinf(t->aim) * 24, 0, 10, 0.5f, 5);
-        t->cd = fmaxf(0.9f, (g->expert ? 1.5f : 2.4f) - 0.1f * (g->round - 1));
+        t->cd = fmaxf(0.9f, 1.5f - 0.1f * (g->round - 1));
         g->sfx |= SFX_SHELL;
     }
 }
@@ -372,12 +372,11 @@ static void FollowCamera(Game *g, float dt) {
     g->camY = clampf(g->camY, 0, CEILING + 120 - VIEW_H);
 }
 
-void game_new(Game *g, bool expert) {
+void game_new(Game *g) {
     memset(g, 0, sizeof *g);
     world_init(&g->world);
-    g->expert = expert;
     g->rng = 2024;
-    g->lives = expert ? 3 : 4;
+    g->lives = 3;
     g->round = 1;
     ResetPlayer(g);
     SetupTargets(g);

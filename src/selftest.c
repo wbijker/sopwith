@@ -11,19 +11,17 @@ static int fails;
 #define CHECK(cond, ...) do { if (!(cond)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static void TestEnemiesStayAirborne(void) {
-    for (int expert = 0; expert < 2; expert++) {
-        game_new(&g, expert);
-        g.round = 4;
-        enemies_setup(&g);
-        int lost = 0;
-        for (int f = 0; f < 60 * 180; f++) {
-            bool was[MAX_ENEMIES];
-            for (int i = 0; i < g.numEnemies; i++) was[i] = g.enemies[i].alive;
-            game_update(&g, (Input){ 0 }, DT);
-            for (int i = 0; i < g.numEnemies; i++) lost += was[i] && !g.enemies[i].alive;
-        }
-        CHECK(lost == 0, "%d patrolling enemies flew into the ground (expert=%d)", lost, expert);
+    game_new(&g);
+    g.round = 4;
+    enemies_setup(&g);
+    int lost = 0;
+    for (int f = 0; f < 60 * 180; f++) {
+        bool was[MAX_ENEMIES];
+        for (int i = 0; i < g.numEnemies; i++) was[i] = g.enemies[i].alive;
+        game_update(&g, (Input){ 0 }, DT);
+        for (int i = 0; i < g.numEnemies; i++) lost += was[i] && !g.enemies[i].alive;
     }
+    CHECK(lost == 0, "%d patrolling enemies flew into the ground", lost);
 }
 
 /* The autopilot must get the plane down in one piece from anywhere, facing any way. */
@@ -34,7 +32,7 @@ static void TestAutopilot(void) {
         { 9400, 500, 0, 250 }, { 1300, 200, 1.2f, 180 }, { 560, 60, 0, 130 },  { 5000, 300, -0.5f, 250 },
     };
     for (int i = 0; i < (int)(sizeof starts / sizeof starts[0]); i++) {
-        game_new(&g, false);
+        game_new(&g);
         g.numEnemies = 0;
         Plane *p = &g.player;
         p->grounded = false;
@@ -61,7 +59,7 @@ static void Run(Input in, float secs) {
 
 /* Start a quiet game with the player already in the air. */
 static Plane *Airborne(float x, float above, float angle, float speed) {
-    game_new(&g, false);
+    game_new(&g);
     g.numEnemies = 0;
     Plane *p = &g.player;
     p->grounded = false;
@@ -76,7 +74,7 @@ static Plane *Airborne(float x, float above, float angle, float speed) {
 
 static void TestFlying(void) {
     /* open the throttle, pull back, and the plane leaves the runway */
-    game_new(&g, false);
+    game_new(&g);
     g.numEnemies = 0;
     Plane *p = &g.player;
     Run((Input){ .throttle = 1 }, 1.5f);
@@ -176,11 +174,11 @@ static void TestWeapons(void) {
     CHECK(!depot->alive && g.ammo < AMMO_MAX, "gunfire should destroy the fuel depot");
 
     /* clearing every target ends the round and starts a harder one on the same ground */
-    game_new(&g, false);
+    game_new(&g);
     for (int i = 0; i < g.world.numTargets; i++) g.targets[i].alive = false;
     g.targetsLeft = 0;
     Run((Input){ 0 }, 5);
-    CHECK(g.round == 2 && g.targetsLeft == g.world.numTargets && g.numEnemies == 2 && g.score == 500,
+    CHECK(g.round == 2 && g.targetsLeft == g.world.numTargets && g.numEnemies == 3 && g.score == 500,
           "round should roll over (round=%d targets=%d enemies=%d score=%d)", g.round, g.targetsLeft, g.numEnemies, g.score);
 }
 

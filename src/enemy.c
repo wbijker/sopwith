@@ -5,14 +5,14 @@
 /* ---------- enemy pilots ----------
    Enemy planes obey the same flight rules as the player. Each one patrols its own side of the
    map at a comfortable height and turns on the player when they come within sight. Later rounds
-   and the expert setting give them sharper turns, longer sight and a faster trigger. */
+   give them sharper turns, longer sight and a faster trigger. */
 
 int enemy_count(const Game *g) {
-    int n = g->round + (g->expert ? 1 : 0);
+    int n = g->round + 1;
     return n > MAX_ENEMIES ? MAX_ENEMIES : n;
 }
 
-static float Skill(const Game *g) { return clampf(0.5f + 0.08f * (g->round - 1) + (g->expert ? 0.25f : 0), 0, 1); }
+static float Skill(const Game *g) { return clampf(0.75f + 0.08f * (g->round - 1), 0, 1); }
 
 static void Spawn(Game *g, Plane *e, float x) {
     memset(e, 0, sizeof *e);
@@ -42,7 +42,7 @@ void enemy_kill(Game *g, Plane *e, bool byPlayer) {
     if (!e->alive) return;
     game_explode(g, e->x, e->y, 1.1f);
     e->alive = false;
-    e->respawn = g->expert ? 5 : 8;
+    e->respawn = 5;
     if (byPlayer) g->score += 250;
 }
 
@@ -51,7 +51,7 @@ static PlaneCtl Think(Game *g, Plane *e, int index, float dt) {
     const Plane *pl = &g->player;
     float skill = Skill(g);
     float dx = pl->x - e->x, dy = pl->y - e->y, dist = hypotf(dx, dy);
-    float sight = (g->expert ? 1000 : 650) + 80 * (g->round - 1);
+    float sight = 1000 + 80 * (g->round - 1);
     /* they do not follow the player home or strafe the runway */
     bool hunt = pl->alive && !pl->grounded && dist < sight && pl->x > w->homeX + w->stripHalf + 250;
     float facing = cosf(e->angle) >= 0 ? 1 : -1, side = facing, des;
@@ -64,7 +64,7 @@ static PlaneCtl Think(Game *g, Plane *e, int index, float dt) {
         e->throttle = 0.75f + 0.2f * skill;
         if (fabsf(angdiff(des, e->angle)) < 0.12f && dist < 420 && e->fireCd <= 0) {
             game_fire_gun(g, e, true);
-            e->fireCd = (g->expert ? 0.35f : 0.7f) * fmaxf(0.5f, 1 - 0.08f * (g->round - 1));
+            e->fireCd = 0.35f * fmaxf(0.5f, 1 - 0.08f * (g->round - 1));
         }
     } else {
         if (e->x < 1500) side = 1;

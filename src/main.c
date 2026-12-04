@@ -25,24 +25,24 @@ static void DrawBars(Camera2D cam) {
 static Game game;
 
 enum { SCR_MENU, SCR_PLAY };
-static int screen = SCR_MENU, choice = 0;
+static int screen = SCR_MENU;
 static bool paused;
 
-/* Best scores, one for each difficulty, kept in a small file beside the program. */
-static int best[2];
+/* The best score, kept in a small file beside the program. */
+static int best;
 static const char *BestPath(void) { return TextFormat("%shighscore.dat", GetApplicationDirectory()); }
 static void LoadBest(void) {
     FILE *f = fopen(BestPath(), "r");
     if (!f) return;
-    if (fscanf(f, "%d %d", &best[0], &best[1]) != 2) best[0] = best[1] = 0;
+    if (fscanf(f, "%d", &best) != 1) best = 0;
     fclose(f);
 }
 static void NoteScore(void) {
-    if (game.score <= best[game.expert]) return;
-    best[game.expert] = game.score;
+    if (game.score <= best) return;
+    best = game.score;
     FILE *f = fopen(BestPath(), "w");
     if (!f) return;
-    fprintf(f, "%d %d\n", best[0], best[1]);
+    fprintf(f, "%d\n", best);
     fclose(f);
 }
 
@@ -85,7 +85,7 @@ int main(int argc, char **argv) {
 
     if (!shot) sound_init();
     LoadBest();
-    game_new(&game, false);
+    game_new(&game);
     if (shot && shotFrames > 5) screen = SCR_PLAY;      /* five frames or fewer pictures the menu */
     int frame = 0;
     bool quit = false;
@@ -99,16 +99,14 @@ int main(int argc, char **argv) {
             game.time += dt;
             game.camX = (WORLD_W - SCREEN_W) * (0.5f - 0.5f * cosf(game.time * 0.05f));
             game.camY = 0;
-            if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_LEFT)) choice = 0;
-            if (IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_RIGHT)) choice = 1;
-            if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) { game_new(&game, choice == 1); screen = SCR_PLAY; paused = false; }
+            if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) { game_new(&game); screen = SCR_PLAY; paused = false; }
             if (IsKeyPressed(KEY_ESCAPE)) quit = true;
         } else {
             if (IsKeyPressed(KEY_P) && game.state != ST_OVER) paused = !paused;
-            if (IsKeyPressed(KEY_ESCAPE)) { NoteScore(); game_new(&game, choice == 1); screen = SCR_MENU; }
+            if (IsKeyPressed(KEY_ESCAPE)) { NoteScore(); game_new(&game); screen = SCR_MENU; }
             else if (game.state == ST_OVER) {
                 NoteScore();
-                if (IsKeyPressed(KEY_ENTER)) game_new(&game, game.expert);
+                if (IsKeyPressed(KEY_ENTER)) game_new(&game);
             } else if (!paused) {
                 Input in = ReadInput();
                 if (shot) { dt = 1 / 60.0f; in = DemoInput(frame); }
@@ -123,9 +121,9 @@ int main(int argc, char **argv) {
         ClearBackground(BLACK);
         BeginMode2D(cam);
         render_world(&game);
-        if (screen == SCR_MENU) render_menu(&game, best, choice);
+        if (screen == SCR_MENU) render_menu(best);
         else {
-            render_hud(&game, best[game.expert]);
+            render_hud(&game, best);
             if (game.state == ST_OVER) render_overlay("GAME OVER", TextFormat("score %d    Enter to fly again, Esc for the menu", game.score));
             else if (paused) render_overlay("PAUSED", "P to carry on, Esc for the menu");
         }

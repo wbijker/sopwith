@@ -97,7 +97,6 @@ typedef struct {
     Plane player;
     Plane enemies[MAX_ENEMIES];
     int   numEnemies;
-    bool  expert;
     Target   targets[MAX_TARGETS];
     int      targetsLeft;
     Bullet   bullets[MAX_BULLETS];
@@ -121,7 +120,7 @@ typedef struct {
     float time;
 } Game;
 
-void game_new(Game *g, bool expert);
+void game_new(Game *g);
 void game_update(Game *g, Input in, float dt);
 float game_rnd(Game *g);
 void game_fire_gun(Game *g, const Plane *p, bool hostile);
@@ -136,7 +135,7 @@ void enemy_kill(Game *g, Plane *e, bool byPlayer);
 /* ---------- drawing ---------- */
 void render_world(const Game *g);
 void render_hud(const Game *g, int highScore);
-void render_menu(const Game *g, const int best[2], int choice);
+void render_menu(int best);
 void render_overlay(const char *title, const char *hint);
 
 /* ---------- sound ---------- */

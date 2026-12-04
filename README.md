@@ -20,7 +20,7 @@ Needs a C compiler, `make` and `git`. Tested on macOS; the Makefile also has Lin
 
 Destroy every ground target (huts, fuel depots, factories and tanks) to clear the round. The next
 round starts on the same landscape with more, sharper enemy pilots and quicker tank guns. There
-is no last round: play for the best score, which is saved for each difficulty.
+is no last round: play for the best score, which is saved.
 
 | Key | Action |
 | --- | --- |
@@ -48,8 +48,7 @@ Things to know:
 - The strip along the bottom shows fuel, ammunition, bombs and speed, a mini-map of the whole
   world (you in white, enemy planes orange, targets red, home strip teal), score, lives and armour.
 
-Novice gives you four lives and slower, short-sighted enemies. Expert gives you three lives,
-enemies that see further, turn harder and fire faster, and tanks that lead their shots properly.
+You have three lives, and your plane can take three bullet hits before it goes down.
 
 ## Not included
 

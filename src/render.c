@@ -313,7 +313,7 @@ void render_hud(const Game *g, int highScore) {
     DrawText("SCORE", x, VIEW_H + 14, 10, C_DIM);
     DrawText(TextFormat("%06d", g->score), x, VIEW_H + 26, 30, C_INK);
     DrawText(TextFormat("BEST %06d", highScore > g->score ? highScore : g->score), x, VIEW_H + 60, 10, C_DIM);
-    DrawText(TextFormat("ROUND %d   %s", g->round, g->expert ? "EXPERT" : "NOVICE"), x, VIEW_H + 76, 10, C_DIM);
+    DrawText(TextFormat("ROUND %d", g->round), x, VIEW_H + 76, 10, C_DIM);
     DrawText("LIVES", x + 150, VIEW_H + 14, 10, C_DIM);
     for (int i = 0; i < g->lives; i++) {                        /* little planes */
         float lx = x + 152 + i * 26, ly = VIEW_H + 36;
@@ -341,22 +341,12 @@ void render_overlay(const char *title, const char *hint) {
     TextCentred(hint, 310, 20, C_INK);
 }
 
-void render_menu(const Game *g, const int best[2], int choice) {
+void render_menu(int best) {
     DrawRectangle(0, 0, SCREEN_W, SCREEN_H, (Color){ 16, 16, 28, 120 });
     TextCentred("CANVAS WINGS", 70, 90, C_INK);
     TextCentred("bomb the enemy's works, mind your fuel, get home in one piece", 168, 20, (Color){ 250, 214, 150, 255 });
-
-    const char *names[2] = { "NOVICE", "EXPERT" };
-    const char *notes[2] = { "fewer, slower enemy pilots; four lives", "sharp-eyed enemies, quick tank guns; three lives" };
-    for (int i = 0; i < 2; i++) {
-        int x = SCREEN_W / 2 - 330 + i * 340, y = 226;
-        DrawRectangle(x, y, 320, 96, i == choice ? (Color){ 46, 122, 130, 235 } : (Color){ 30, 32, 42, 215 });
-        DrawRectangleLines(x, y, 320, 96, i == choice ? C_INK : (Color){ 70, 72, 86, 255 });
-        DrawText(TextFormat("%d  %s", i + 1, names[i]), x + 18, y + 12, 30, C_INK);
-        DrawText(notes[i], x + 18, y + 50, 10, C_INK);
-        DrawText(TextFormat("BEST %06d", best[i]), x + 18, y + 72, 10, (Color){ 250, 214, 150, 255 });
-    }
-    TextCentred("1 or 2 to choose, Enter to fly", 338, 20, C_INK);
+    TextCentred("Enter to fly", 250, 40, C_INK);
+    TextCentred(TextFormat("BEST %06d", best), 310, 20, (Color){ 250, 214, 150, 255 });
 
     static const char *keys[][2] = {
         { ",  or  Left", "nose up (rotate counter-clockwise)" }, { "/  or  Right", "nose down (rotate clockwise)" },
@@ -372,5 +362,4 @@ void render_menu(const Game *g, const int best[2], int choice) {
         DrawText(keys[i][1], x + 92, y, 10, C_INK);
     }
     TextCentred("Stop on your own runway with the throttle closed to refuel, rearm and repair.", 552, 10, C_INK);
-    (void)g;
 }
