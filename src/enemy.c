@@ -59,14 +59,14 @@ static PlaneCtl Think(Game *g, Plane *e, int index, float dt) {
     float facing = cosf(e->angle) >= 0 ? 1 : -1, side = facing, des;
 
     if (hunt) {
-        float lead = dist / (640 + e->speed) * skill;           /* aim where the player will be */
+        float lead = dist / (ENEMY_BULLET_V + e->speed) * skill;           /* aim where the player will be */
         float ax = pl->x + cosf(pl->angle) * pl->speed * lead, ay = pl->y + sinf(pl->angle) * pl->speed * lead;
         des = atan2f(ay - e->y, ax - e->x);
         side = ax >= e->x ? 1 : -1;
         e->throttle = 0.75f + 0.2f * skill;
         if (fabsf(angdiff(des, e->angle)) < 0.12f && dist < 420 && e->fireCd <= 0) {
             game_fire_gun(g, e, true);
-            e->fireCd = 0.35f * fmaxf(0.5f, 1 - 0.08f * (g->round - 1));
+            e->fireCd = 0.8f * fmaxf(0.6f, 1 - 0.06f * (g->round - 1));      /* single shots, a little quicker each round */
         }
     } else {
         if (e->x < 1500) side = 1;

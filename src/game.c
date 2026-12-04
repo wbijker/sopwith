@@ -3,7 +3,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#define BULLET_V   640.0f
 #define BOMB_G     320.0f
 #define FADE_OUT   0.9f                 /* seconds for the view to go dark at the end of a round */
 #define FADE_IN    1.3f                 /* and to come up again on the next */
@@ -50,7 +49,8 @@ static void SpawnBullet(Game *g, float x, float y, float vx, float vy, bool host
 
 void game_fire_gun(Game *g, const Plane *p, bool hostile) {
     float c = cosf(p->angle), s = sinf(p->angle);
-    SpawnBullet(g, p->x + c * 26, p->y + s * 26, c * (BULLET_V + p->speed), s * (BULLET_V + p->speed), hostile);
+    float v = (hostile ? ENEMY_BULLET_V : BULLET_V) + p->speed;
+    SpawnBullet(g, p->x + c * 26, p->y + s * 26, c * v, s * v, hostile);
     g->sfx |= SFX_GUN;
 }
 
