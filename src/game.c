@@ -20,6 +20,14 @@ static void Emit(Game *g, int kind, float x, float y, float vx, float vy, float 
     g->nextPart = (g->nextPart + 1) % MAX_PARTS;
 }
 
+void game_emit(Game *g, int kind, float x, float y, float vx, float vy, float life, float size) { Emit(g, kind, x, y, vx, vy, life, size); }
+
+/* Something has gone into the water. */
+static void Splash(Game *g, float x, float y, float size) {
+    for (int i = 0; i < (int)(10 * size); i++)
+        Emit(g, P_SPLASH, x + Rnd2(g) * 6 * size, y + 2, Rnd2(g) * 50 * size, (70 + Rnd(g) * 130) * sqrtf(size), 0.5f + Rnd(g) * 0.5f, 2 + Rnd(g) * 3 * size);
+}
+
 void game_explode(Game *g, float x, float y, float size) {
     for (int i = 0; i < (int)(16 * size); i++) {
         float a = Rnd(g) * 2 * PI, v = (30 + Rnd(g) * 110) * size;
@@ -97,6 +105,17 @@ static void KillPilot(Game *g, Pilot *pl, const char *why) {
     Say(pl, why, 2.5f);
 }
 
+/* A bird has gone through the engine. */
+void game_engine_hit(Game *g, Pilot *pl) {
+    Plane *p = &pl->plane;
+    if (pl->struck > 0) return;         /* one bird at a time, however thick the flock */
+    pl->struck = 1.5f;
+    if (p->engineHits < 3) p->engineHits++;
+    Say(pl, p->engineHits >= 3 ? "BIRD STRIKE: ENGINE DEAD" : "BIRD STRIKE: ENGINE DAMAGED", 2.2f);
+    for (int n = 0; n < 5; n++) Emit(g, P_SMOKE, p->x + Rnd2(g) * 6, p->y + Rnd2(g) * 6, Rnd2(g) * 30, 10 + Rnd(g) * 30, 0.8f, 5);
+    g->sfx |= SFX_HIT;
+}
+
 void game_drop_pilot(Game *g, int who) {
     g->pilots[who].active = false;
     g->pilots[who].plane.alive = false;
@@ -105,7 +124,7 @@ void game_drop_pilot(Game *g, int who) {
 /* Standing on the home strip, the ground crew refuels, rearms and patches the plane up. */
 static void Service(Game *g, Pilot *pl, float dt) {
     Plane *p = &pl->plane;
-    bool full = pl->fuel >= FUEL_MAX && pl->ammo >= AMMO_MAX && pl->bombsLeft >= BOMBS_MAX && p->hp >= game_max_hp(g);
+    bool full = pl->fuel >= FUEL_MAX && pl->ammo >= AMMO_MAX && pl->bombsLeft >= BOMBS_MAX && p->hp >= game_max_hp(g) && p->engineHits == 0;
     if (full) return;
     pl->fuel = fminf(FUEL_MAX, pl->fuel + 45 * dt);
     p->bombCd -= dt;                    /* reused as the loading clock while parked */
@@ -114,8 +133,9 @@ static void Service(Game *g, Pilot *pl, float dt) {
         if (pl->ammo < AMMO_MAX) pl->ammo = pl->ammo + 30 > AMMO_MAX ? AMMO_MAX : pl->ammo + 30;
         if (pl->bombsLeft < BOMBS_MAX) pl->bombsLeft++;
         if (p->hp < game_max_hp(g)) p->hp++;
+        if (p->engineHits > 0) p->engineHits--;
     }
-    if (pl->fuel >= FUEL_MAX && pl->ammo >= AMMO_MAX && pl->bombsLeft >= BOMBS_MAX && p->hp >= game_max_hp(g))
+    if (pl->fuel >= FUEL_MAX && pl->ammo >= AMMO_MAX && pl->bombsLeft >= BOMBS_MAX && p->hp >= game_max_hp(g) && p->engineHits == 0)
         Say(pl, "REFUELLED AND REARMED", 1.6f);
 }
 
@@ -149,9 +169,10 @@ static void DamageTarget(Game *g, Target *t, int dmg) {
     game_explode(g, t->x, t->y + targetH[t->kind] * 0.5f, t->kind == T_DEPOT ? 2.0f : t->kind == T_FACTORY ? 1.7f : 1.2f);
 }
 
-/* A tank tracks the nearest player with its gun and lobs a shell whenever they stray into range. */
+/* A tank or a ship tracks the nearest player with its gun and lobs a shell whenever they stray
+   into range. A ship's gun is the slower of the two. */
 static void TankGun(Game *g, Target *t, float dt) {
-    float gx = t->x, gy = t->y + targetH[T_TANK] - 5;
+    float gx = t->x, gy = t->y + targetH[t->kind] - 5;
     const Plane *p = game_nearest_pilot(g, gx, gy);
     float dx = p->x - gx, dy = p->y - gy, dist = hypotf(dx, dy);
     const float range = 560;
@@ -168,7 +189,7 @@ static void TankGun(Game *g, Target *t, float dt) {
     if (inRange && t->cd <= 0 && fabsf(angdiff(want, t->aim)) < 0.08f) {
         SpawnBullet(g, gx + cosf(t->aim) * 22, gy + sinf(t->aim) * 22, cosf(t->aim) * shellV, sinf(t->aim) * shellV, true);
         Emit(g, P_SMOKE, gx + cosf(t->aim) * 24, gy + sinf(t->aim) * 24, 0, 10, 0.5f, 5);
-        t->cd = fmaxf(0.9f, 1.5f - 0.1f * (g->round - 1));
+        t->cd = fmaxf(0.9f, 1.5f - 0.1f * (g->round - 1)) * (t->kind == T_SHIP ? 1.6f : 1);
         g->sfx |= SFX_SHELL;
     }
 }
@@ -183,6 +204,7 @@ static void UpdateTargets(Game *g, float dt) {
             t->y = world_height(&g->world, t->x);
             TankGun(g, t, dt);
         }
+        if (t->kind == T_SHIP) TankGun(g, t, dt);
     }
 }
 
@@ -196,7 +218,8 @@ static void UpdateBullets(Game *g, float dt) {
         /* a shot never runs out of puff: it goes on until it hits something or leaves the world */
         if (b->x < 0 || b->x > WORLD_W || b->y > CEILING + 120) { b->live = false; continue; }
         if (b->y < world_height(&g->world, b->x)) {
-            Emit(g, P_SMOKE, b->x, b->y + 2, 0, 20, 0.35f, 3);
+            if (world_water(&g->world, b->x)) Splash(g, b->x, world_height(&g->world, b->x), 0.3f);
+            else Emit(g, P_SMOKE, b->x, b->y + 2, 0, 20, 0.35f, 3);
             b->live = false;
             continue;
         }
@@ -255,7 +278,11 @@ static void UpdateBombs(Game *g, float dt) {
         b->y += b->vy * dt;
         bool hit = b->y <= world_height(&g->world, b->x) || b->x < 0 || b->x > WORLD_W;
         for (int k = 0; k < g->world.numTargets && !hit; k++) hit = InTarget(&g->targets[k], b->x, b->y, 3);
-        if (hit) { b->live = false; Blast(g, b->x, b->y); }
+        if (hit) {
+            b->live = false;
+            Blast(g, b->x, b->y);
+            if (world_water(&g->world, b->x)) Splash(g, b->x, world_height(&g->world, b->x), 2);
+        }
     }
 }
 
@@ -266,7 +293,8 @@ static void UpdateParticles(Game *g, float dt) {
         p->life -= dt;
         p->x += p->vx * dt;
         p->y += p->vy * dt;
-        if (p->kind == P_DEBRIS || p->kind == P_SPARK) p->vy -= 320 * dt;
+        if (p->kind == P_DEBRIS || p->kind == P_SPARK || p->kind == P_SPLASH) p->vy -= 320 * dt;
+        else if (p->kind == P_FEATHER) { p->vx *= 1 - 3 * dt; p->vy += (-22 - p->vy) * 3 * dt; }     /* drifting down */
         else { p->vx *= 1 - 2 * dt; p->vy *= 1 - 2 * dt; if (p->kind == P_SMOKE) p->vy += 40 * dt; }
     }
 }
@@ -300,7 +328,10 @@ static PlaneCtl Autopilot(Game *g, Pilot *pl, float dt) {
         bool past = dist < -(2 * w->stripHalf - 130);
         if (tooHigh || tooFast || past) pl->apOut = true;
     }
-    if (pl->apOut && p->x > w->homeX + w->stripHalf + 1200) {    /* far enough out: turn back and land leftwards */
+    /* far enough out, and low enough for the height the turn will add: turn back and land
+       leftwards. Over high ground it flies on until the way down from there is shallow enough. */
+    float back = p->x - (w->homeX + w->stripHalf - 70);
+    if (pl->apOut && p->x > w->homeX + w->stripHalf + 1200 && (p->y + 230 - level < back * 0.30f + 40 || p->x > WORLD_W - 700)) {
         pl->apOut = false;
         pl->apDir = -1;
         touchX = w->homeX + w->stripHalf - 70;
@@ -308,13 +339,13 @@ static PlaneCtl Autopilot(Game *g, Pilot *pl, float dt) {
     }
     if (pl->apOut) {
         dir = 1;
-        alt = fmaxf(level + 190, fmaxf(world_height(w, p->x + look), world_height(w, p->x + 50)) + 80);
+        alt = fmaxf(level + 190, world_rise(w, p->x, 1, 450) + 90);
         want = 0.9f;
     } else {
         dir = pl->apDir;
         float aimD = dist - look;
         alt = level + (aimD > 0 ? fminf(aimD * 0.16f, 380) : -8);
-        if (aimD > 80) alt = fmaxf(alt, fmaxf(world_height(w, p->x + dir * look), world_height(w, p->x + dir * 50)) + 75);
+        if (aimD > 80) alt = fmaxf(alt, world_rise(w, p->x, dir, clampf(aimD, look, 450)) + 75);
         want = dist > 1600 ? 0.9f : 0.48f;
     }
     float pitch = clampf(atan2f(alt - p->y, look), -0.45f, 0.6f);
@@ -333,6 +364,7 @@ static PlaneCtl Autopilot(Game *g, Pilot *pl, float dt) {
 static void UpdatePilot(Game *g, Pilot *pl, Input in, float dt) {
     Plane *p = &pl->plane;
     if (pl->msgTimer > 0) pl->msgTimer -= dt;
+    if (pl->struck > 0) pl->struck -= dt;
     if (!pl->active) return;
     if (!p->alive) {                    /* shot down: back on the runway after a pause, if there is a life left */
         if (pl->lives > 0 && g->state == ST_PLAY && (pl->deadTimer -= dt) <= 0) ResetPilot(g, pl);
@@ -343,10 +375,21 @@ static void UpdatePilot(Game *g, Pilot *pl, Input in, float dt) {
     if (in.pitch != 0 || in.throttle != 0 || in.flip) pl->autopilot = false;     /* touching the controls takes over */
     if (pl->autopilot) c = Autopilot(g, pl, dt);
     bool wasStalled = p->stalled;
-    int ev = plane_step(p, &g->world, c, pl->fuel > 0, dt);
-    if (ev == EV_CRASH) { KillPilot(g, pl, pl->fuel <= 0 ? "OUT OF FUEL" : wasStalled ? "STALLED AND CRASHED" : "CRASHED"); return; }
+    int ev = plane_step(p, &g->world, c, pl->fuel > 0 && p->engineHits < 3, dt);
+    if (ev == EV_CRASH) {
+        bool wet = world_water(&g->world, p->x);
+        if (wet) Splash(g, p->x, world_height(&g->world, p->x), 2.5f);
+        KillPilot(g, pl, wet ? "DITCHED IN THE LAKE" : pl->fuel <= 0 ? "OUT OF FUEL" : wasStalled ? "STALLED AND CRASHED" : "CRASHED");
+        return;
+    }
     if (ev == EV_LAND || ev == EV_BOUNCE) g->sfx |= SFX_LAND;
     if (ev == EV_BOUNCE) Say(pl, "BOUNCED", 1.0f);
+    if (ev == EV_ROCKS) {
+        Say(pl, "HIT THE ROCKS", 1.6f);
+        for (int n = 0; n < 8; n++) Emit(g, P_DEBRIS, p->x, p->y - WHEEL, Rnd2(g) * 120, 60 + Rnd(g) * 140, 0.6f + Rnd(g) * 0.5f, 2 + Rnd(g) * 2);
+        if (g->shake < 0.2f) g->shake = 0.2f;
+        g->sfx |= SFX_HIT | SFX_LAND;
+    }
     if (!p->grounded || p->speed > 1 || p->throttle > 0)
         pl->fuel = fmaxf(0, pl->fuel - (0.3f + 0.7f * p->throttle) * 0.9f * dt);
     if (p->grounded && p->speed < 5 && p->throttle < 0.05f) Service(g, pl, dt);
@@ -405,19 +448,65 @@ void game_camera(Game *g, int me, float dt) {
     g->camY = clampf(g->camY, 0, CEILING + 120 - VIEW_H);
 }
 
+/* Set up a round: its own landscape, the enemy's targets and planes, the birds. Anything still
+   in the air from the round before would be flying through new hills, so it goes. */
+void game_start_round(Game *g, int round) {
+    g->round = round;
+    g->cleared = false;
+    g->roundTimer = 0;
+    world_init(&g->world, round);
+    memset(g->bullets, 0, sizeof g->bullets);
+    memset(g->bombs, 0, sizeof g->bombs);
+    g->numEnemies = 0;                  /* so the enemy's planes all start afresh */
+    SetupTargets(g);
+    enemies_setup(g);
+    g->birds = bird_count(g) >= 32 ? ~0u : (1u << bird_count(g)) - 1;
+}
+
 void game_new(Game *g, int pilots) {
     memset(g, 0, sizeof *g);
-    world_init(&g->world);
     g->rng = 2024;
-    g->round = 1;
     g->numPilots = pilots;
+    game_start_round(g, 1);
     for (int i = 0; i < pilots; i++) {
         g->pilots[i].active = true;
         g->pilots[i].lives = 3;
         ResetPilot(g, &g->pilots[i]);
     }
-    SetupTargets(g);
-    enemies_setup(g);
+}
+
+/* A round is won when every target is gone, but the next does not start until everyone still
+   in the game is back on the runway and standing still. */
+static void EndOfRound(Game *g, float dt) {
+    if (!g->cleared) {
+        g->cleared = true;
+        g->roundTimer = 2.5f;
+        g->score += 500 * g->round;
+        g->sfx |= SFX_CLEAR;
+        char text[48];
+        snprintf(text, sizeof text, "ROUND %d CLEARED  +%d", g->round, 500 * g->round);
+        SayAll(g, text, 3);
+    }
+    bool down[MAX_PILOTS], all = true;
+    for (int i = 0; i < MAX_PILOTS; i++) {
+        const Pilot *pl = &g->pilots[i];
+        const Plane *p = &pl->plane;
+        /* someone shot down with a life left will be back on the runway shortly: wait for them */
+        down[i] = !pl->active || (p->alive ? p->grounded && p->speed < 5 : pl->lives == 0);
+        if (!down[i]) all = false;
+    }
+    for (int i = 0; i < MAX_PILOTS; i++) {
+        Pilot *pl = &g->pilots[i];
+        if (!pl->active || !pl->plane.alive || pl->msgTimer > 0.3f) continue;
+        Say(pl, !down[i] ? "LAND TO START THE NEXT ROUND" : all ? "GET READY" : "WAITING FOR YOUR WINGMAN TO LAND", 0.8f);
+    }
+    if (!all) g->roundTimer = 2.5f;
+    else if ((g->roundTimer -= dt) <= 0) {
+        game_start_round(g, g->round + 1);
+        char text[48];
+        snprintf(text, sizeof text, "ROUND %d", g->round);
+        SayAll(g, text, 2.5f);
+    }
 }
 
 void game_update(Game *g, const Input in[MAX_PILOTS], float dt) {
@@ -430,29 +519,17 @@ void game_update(Game *g, const Input in[MAX_PILOTS], float dt) {
         if (pl->active && (pl->plane.alive || pl->lives > 0 || pl->deadTimer > 0)) anyLeft = true;
     }
     if (!anyLeft && g->state == ST_PLAY) { g->state = ST_OVER; SayAll(g, "GAME OVER", 1e9f); }
-    if (g->targetsLeft == 0 && g->state != ST_OVER) {           /* round won: a breather, then they rebuild */
-        if (g->roundTimer <= 0) {
-            g->roundTimer = 4;
-            g->score += 500 * g->round;
-            g->sfx |= SFX_CLEAR;
-            char text[48];
-            snprintf(text, sizeof text, "ROUND %d CLEARED  +%d", g->round, 500 * g->round);
-            SayAll(g, text, 3.5f);
-        } else if ((g->roundTimer -= dt) <= 0) {
-            g->round++;
-            SetupTargets(g);
-            enemies_setup(g);
-        }
-    }
+    if (g->targetsLeft == 0 && g->state != ST_OVER) EndOfRound(g, dt);
     for (int i = 0; i < MAX_PILOTS; i++) {
         Pilot *pl = &g->pilots[i];
         if (!pl->plane.alive && pl->deadTimer > 0 && pl->lives == 0) pl->deadTimer -= dt;     /* the last wreck burns out */
         UpdatePilot(g, pl, in[i], dt);
-        TrailSmoke(g, &pl->plane, pl->plane.hp * 2 <= game_max_hp(g), dt);
+        TrailSmoke(g, &pl->plane, pl->plane.hp * 2 <= game_max_hp(g) || pl->plane.engineHits > 0, dt);
     }
     enemies_update(g, dt);
     for (int i = 0; i < g->numEnemies; i++) TrailSmoke(g, &g->enemies[i], g->enemies[i].hp < 2, dt);
     UpdateTargets(g, dt);
+    birds_update(g);
     UpdateBullets(g, dt);
     UpdateBombs(g, dt);
     UpdateParticles(g, dt);

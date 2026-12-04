@@ -30,7 +30,7 @@
 
 #define GAME_PORT   47800               /* TCP: the game itself */
 #define FIND_PORT   47801               /* UDP: hosts announcing themselves */
-#define MAGIC       0x33474E57u         /* "WNG3" */
+#define MAGIC       0x34474E57u         /* "WNG4" */
 #define BUF_SIZE    (64 * 1024)
 #define MAX_FOUND   6
 #define HISTORY     64                  /* how many of its own frames a guest can fly again */
@@ -369,6 +369,7 @@ static void Unpack(Net *n, Game *g, const unsigned char *p, const SnapHead *h) {
     memcpy((char *)g + offsetof(Game, pilots), p, HEAD_SIZE);    p += HEAD_SIZE;
     memcpy(g->bombs, p, sizeof g->bombs);                        p += sizeof g->bombs;
     memcpy((char *)g + offsetof(Game, nextPart), p, TAIL_SIZE);  p += TAIL_SIZE;
+    if (g->world.level != g->round) world_init(&g->world, g->round);    /* the landscape is not sent: each round's is made the same at both ends */
     unsigned short count, i;
     memset(g->bullets, 0, sizeof g->bullets);
     memcpy(&count, p, 2);

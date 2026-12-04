@@ -16,6 +16,7 @@
 #define LAND_NOSE  0.45f                /* sine of the steepest nose angle the wheels will take */
 #define LAND_SPEED 200.0f               /* faster than this, or sinking faster than LAND_SINK, it bounces */
 #define LAND_SINK  95.0f
+#define ROCKS_KEEP 0.62f                /* and what rocks leave */
 #define BOUNCE_KEEP 0.8f                /* the share of its speed a bounce leaves */
 
 float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -33,7 +34,8 @@ bool plane_upright(const Plane *p) { return cosf(p->angle) * (p->flipped ? -1 : 
 
 int plane_step(Plane *p, const World *w, PlaneCtl c, bool engine, float dt) {
     p->throttle = clampf(p->throttle + c.throttle * 0.8f * dt, 0, 1);
-    float target = engine ? p->throttle * V_MAX : 0;
+    static const float power[4] = { 1, 0.72f, 0.48f, 0 };       /* what is left of the engine after each bird */
+    float target = engine ? p->throttle * V_MAX * power[p->engineHits < 3 ? p->engineHits : 3] : 0;
     p->propPhase += (engine ? 12 + p->throttle * 40 : 3) * dt;
 
     if (p->grounded) {
@@ -67,7 +69,10 @@ int plane_step(Plane *p, const World *w, PlaneCtl c, bool engine, float dt) {
         p->y -= 60 * dt;
         if (p->speed > V_RECOVER) p->stalled = false;
     } else {
-        p->angle += c.pitch * TURN_RATE * dt;
+        if (p->wobble > 0) {            /* thrown by rocks: the nose swings about and answers the stick slowly */
+            p->wobble -= dt;
+            p->angle += (c.pitch * 0.35f * TURN_RATE + sinf(p->wobble * 17) * 2.6f) * dt;
+        } else p->angle += c.pitch * TURN_RATE * dt;
         if (p->hop > 0) {               /* after a bounce the nose comes back down, hands off, for another go */
             p->hop -= dt;
             float des = cosf(p->angle) >= 0 ? -0.10f : PI + 0.10f;
@@ -95,20 +100,35 @@ int plane_step(Plane *p, const World *w, PlaneCtl c, bool engine, float dt) {
 
     float ground = world_height(w, p->x);
     if (p->y - WHEEL <= ground) {
-        /* On its own runway, wheels down and not too steep, a plane gets away with it: it lands,
-           or coming in too fast or too hard it bounces back into the air a little slower. */
+        /* Wheels down and not too steep, a plane gets away with touching the ground. On its own
+           runway it lands, or coming in too fast or too hard it bounces back into the air a little
+           slower. Anywhere else there is no landing, but with speed enough to stay flying it
+           bounces off just the same. Steepness is against the lie of the ground, so a hillside
+           counts as it slopes. */
         bool onStrip = fabsf(p->x - w->homeX) < w->stripHalf;
         float dir = cosf(p->angle) >= 0 ? 1 : -1;
-        float sink = -sinf(p->angle) * p->speed;                /* how fast it is coming down */
+        float slope = onStrip ? 0 : atan2f(world_height(w, p->x + 8) - world_height(w, p->x - 8), 16);
+        float into = -sinf(p->angle - slope);                   /* sine of the angle it meets the ground at */
+        float sink = into * p->speed;                           /* how fast it is coming down onto it */
+        bool flyable = p->speed * BOUNCE_KEEP > V_TAKEOFF;
         p->y = ground + WHEEL;
-        if (p->isEnemy || !onStrip || !plane_upright(p) || p->stalled || fabsf(sinf(p->angle)) > LAND_NOSE || sink > LAND_SINK * 1.5f)
+        if (world_water(w, p->x)) return EV_CRASH;              /* there is no bouncing off a lake */
+        if (p->isEnemy || !plane_upright(p) || p->stalled || into > LAND_NOSE || sink > LAND_SINK * 1.5f || (!onStrip && !flyable))
             return EV_CRASH;
-        if ((p->speed > LAND_SPEED || sink > LAND_SINK) && p->speed * BOUNCE_KEEP > V_TAKEOFF) {
-            float up = clampf(0.10f + sink / p->speed * 0.5f, 0.12f, 0.30f);
-            p->angle = dir > 0 ? up : PI - up;
+        if (!onStrip && world_rocky(w, p->x)) {                 /* boulders: flung up nose-high, a lot slower, and all over the place */
+            if (p->speed * ROCKS_KEEP < V_STALL + 10) return EV_CRASH;
+            p->angle = angdiff(dir > 0 ? slope + 0.5f : PI + slope - 0.5f, 0);
+            p->speed *= ROCKS_KEEP;
+            p->y += 2;
+            p->wobble = 1.6f;
+            return EV_ROCKS;
+        }
+        if (!onStrip || ((p->speed > LAND_SPEED || sink > LAND_SINK) && flyable)) {
+            float up = clampf(0.10f + into * 0.5f, 0.12f, 0.30f);
+            p->angle = angdiff(dir > 0 ? slope + up : PI + slope - up, 0);
             p->speed *= BOUNCE_KEEP;
             p->y += 1;
-            p->hop = 2;
+            p->hop = onStrip ? 2 : 0;   /* over the runway the nose settles for another go; elsewhere the pilot flies it off */
             return EV_BOUNCE;
         }
         p->grounded = true;

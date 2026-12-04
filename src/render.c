@@ -13,6 +13,8 @@
 #define C_SOIL      (Color){ 78, 92, 62, 255 }
 #define C_DEEP      (Color){ 54, 62, 52, 255 }
 #define C_STRIP     (Color){ 196, 176, 136, 255 }
+#define C_WATER     (Color){ 52, 92, 128, 255 }
+#define C_WATER_LT  (Color){ 150, 190, 208, 255 }
 
 #define C_TRIM_1    (Color){ 46, 122, 130, 255 }
 #define C_TRIM_2    (Color){ 226, 132, 52, 255 }
@@ -67,6 +69,64 @@ static void DrawTerrain(const World *w) {
         Quad(a, a2, b2, b, C_SOIL);
         Quad(a2, (Vector2){ a.x, VIEW_H + 2 }, (Vector2){ b.x, VIEW_H + 2 }, b2, C_DEEP);
         DrawLineEx(a, b, 5, C_GRASS);
+    }
+}
+
+/* Lakes lie in their bowls: evening light on the surface, darker towards the bed. */
+static void DrawWater(const World *w, float time) {
+    for (int k = 0; k < w->numLakes; k++) {
+        float x0 = w->lakeX[k] - w->lakeHalf[k], x1 = w->lakeX[k] + w->lakeHalf[k], level = w->lakeY[k];
+        if (x1 < camX - 20 || x0 > camX + SCREEN_W + 20) continue;
+        for (float x = x0; x < x1; x += TERRAIN_STEP) {
+            int i = (int)(x / TERRAIN_STEP);
+            float xa = i * TERRAIN_STEP, xb = xa + TERRAIN_STEP;
+            float da = level - w->h[i], db = level - w->h[i + 1];       /* depth at each side of the column */
+            if (da <= 0 && db <= 0) continue;
+            if (da < 0) da = 0;
+            if (db < 0) db = 0;
+            Vector2 a = S(xa, level), b = S(xb, level);
+            Quad(a, (Vector2){ a.x, a.y + da + 1 }, (Vector2){ b.x, b.y + db + 1 }, b, C_WATER);
+            Quad(a, (Vector2){ a.x, a.y + fminf(da, 5) }, (Vector2){ b.x, b.y + fminf(db, 5) }, b, (Color){ 96, 136, 164, 255 });
+        }
+        for (float x = x0 + 14; x < x1 - 20; x += 46) {         /* glints sliding along the surface */
+            float gx = x + 12 * sinf(time * 0.6f + x * 0.05f);
+            if (world_water(w, gx) && world_water(w, gx + 16)) {
+                Vector2 m = S(gx, level);
+                DrawRectangle((int)m.x, (int)m.y + 2 + ((int)x / 46) % 2 * 3, 16, 1, C_WATER_LT);
+            }
+        }
+    }
+}
+
+/* Boulders strewn along the rocky stretches, each a lump of its own size sitting on the grass. */
+static void DrawRocks(const World *w) {
+    for (int k = 0; k < w->numRocks; k++) {
+        float x0 = w->rockX[k] - w->rockHalf[k], x1 = w->rockX[k] + w->rockHalf[k];
+        if (x1 < camX - 20 || x0 > camX + SCREEN_W + 20) continue;
+        int n = 0;
+        for (float x = x0 + 7; x < x1 - 6; x += 12 + (n * 7 + k * 3) % 9, n++) {
+            float size = 6 + (n * 5 + k * 11) % 8, lean = ((n * 3 + k) % 5 - 2) * 1.2f;
+            Vector2 b = S(x, world_height(w, x));
+            Color col = (n + k) % 3 ? (Color){ 122, 120, 126, 255 } : (Color){ 96, 94, 104, 255 };
+            DrawTriangle((Vector2){ b.x - size, b.y + 2 }, (Vector2){ b.x + size, b.y + 2 }, (Vector2){ b.x + lean, b.y - size * 1.1f }, col);
+            DrawTriangle((Vector2){ b.x - size, b.y + 2 }, (Vector2){ b.x + lean, b.y - size * 1.1f }, (Vector2){ b.x - size * 0.7f, b.y - size * 0.6f }, (Color){ 150, 146, 148, 255 });
+        }
+    }
+}
+
+static void DrawBirds(const Game *g) {
+    int n = bird_count(g);
+    for (int i = 0; i < n; i++) {
+        if (!(g->birds & (1u << i))) continue;
+        float x, y, dir;
+        bird_at(g, i, &x, &y, &dir);
+        if (x < camX - 20 || x > camX + SCREEN_W + 20) continue;
+        Vector2 c = S(x, y);
+        float flap = sinf(g->time * 9 + i * 1.3f) * 4.5f;       /* wingtips up and down */
+        Color col = (Color){ 34, 32, 44, 255 };
+        DrawLineEx(c, (Vector2){ c.x - 6, c.y - flap }, 2, col);
+        DrawLineEx(c, (Vector2){ c.x + 6, c.y - flap }, 2, col);
+        DrawLineEx(c, (Vector2){ c.x + dir * 3, c.y + 0.5f }, 2.5f, col);
     }
 }
 
@@ -129,6 +189,11 @@ static void DrawBiplane(const Plane *p, Color body, Color wing, Color trim) {
 static void DrawTarget(const Target *t, float time) {
     Vector2 b = S(t->x, t->y);          /* centre of the base */
     float w = targetW[t->kind], h = targetH[t->kind];
+    if (!t->alive && t->kind == T_SHIP) {                       /* the stern, going down */
+        Quad((Vector2){ b.x - 20, b.y }, (Vector2){ b.x + 16, b.y }, (Vector2){ b.x + 8, b.y - 20 }, (Vector2){ b.x - 2, b.y - 24 }, C_STEEL_DK);
+        DrawRectangle((int)b.x - 26, (int)b.y - 1, 50, 2, C_WATER_LT);
+        return;
+    }
     if (!t->alive) {                    /* a scorched heap where it stood */
         DrawEllipse((int)b.x, (int)b.y, w * 0.55f, 5, (Color){ 30, 28, 30, 255 });
         DrawTriangle((Vector2){ b.x - w * 0.3f, b.y }, (Vector2){ b.x + w * 0.1f, b.y }, (Vector2){ b.x - w * 0.15f, b.y - 9 }, (Color){ 44, 40, 42, 255 });
@@ -167,6 +232,27 @@ static void DrawTarget(const Target *t, float time) {
             DrawRectangleRec((Rectangle){ rx + 5, y + 26, 12, 8 }, (Color){ 250, 200, 120, 255 });
         }
         DrawRectangleRec((Rectangle){ x, y + h - 5, w, 5 }, C_STEEL_DK);
+        break;
+    }
+    case T_SHIP: {                      /* a gunboat riding the swell, funnel smoking */
+        float bob = sinf(time * 1.3f + t->x) * 1.5f;
+        y += bob;
+        float deck = y + h - 12, keel = b.y + 5 + bob;
+        Vector2 piv = { b.x - 22, deck - 6 };
+        DrawLineEx(piv, (Vector2){ piv.x + cosf(t->aim) * 20, piv.y - sinf(t->aim) * 20 }, 3, C_STEEL_DK);
+        DrawRectangleRounded((Rectangle){ piv.x - 7, deck - 9, 14, 9 }, 0.6f, 5, C_STEEL);
+        for (int i = 0; i < 3; i++) {
+            float k = fmodf(time * 0.45f + i * 0.33f, 1.0f);
+            DrawCircleV((Vector2){ b.x + 17 + k * 14, y - 4 - k * 26 }, 3 + k * 6, (Color){ 70, 66, 78, (unsigned char)(140 * (1 - k)) });
+        }
+        DrawRectangleRec((Rectangle){ b.x + 12, y, 9, deck - y }, (Color){ 112, 74, 66, 255 });           /* funnel */
+        DrawRectangleRec((Rectangle){ b.x + 12, y + 3, 9, 3 }, C_ENEMY);
+        DrawRectangleRec((Rectangle){ b.x - 8, deck - 11, 34, 11 }, (Color){ 138, 128, 112, 255 });      /* deckhouse */
+        for (int i = 0; i < 3; i++) DrawRectangleRec((Rectangle){ b.x - 4 + i * 10, deck - 8, 5, 4 }, (Color){ 250, 214, 130, 255 });
+        Quad((Vector2){ x, deck }, (Vector2){ x + 12, keel }, (Vector2){ x + w - 16, keel }, (Vector2){ x + w, deck }, C_STEEL_DK);
+        DrawRectangleRec((Rectangle){ x + 2, deck, w - 4, 3 }, C_ENEMY);
+        DrawLineEx((Vector2){ x + w - 10, deck }, (Vector2){ x + w - 10, deck - 16 }, 1.5f, C_STEEL_DK);
+        DrawRectangleRec((Rectangle){ x + w - 10, deck - 16, 9 + sinf(time * 5 + t->x) * 1.5f, 6 }, C_ENEMY);
         break;
     }
     case T_TANK: {                      /* the gun follows whatever it is aiming at */
@@ -215,6 +301,12 @@ static void DrawParticles(const Game *g) {
         case P_DEBRIS:
             DrawRectangleRec((Rectangle){ a.x - p->size * 0.5f, a.y - p->size * 0.5f, p->size, p->size }, (Color){ 40, 36, 38, 255 });
             break;
+        case P_SPLASH:
+            DrawCircleV(a, p->size * (0.5f + 0.5f * k), (Color){ 206, 228, 236, (unsigned char)(230 * k) });
+            break;
+        case P_FEATHER:
+            DrawRectangleRec((Rectangle){ a.x - 2, a.y - 0.5f, 4, 1.5f }, (Color){ 34, 32, 44, (unsigned char)(255 * k) });
+            break;
         default:
             DrawRectangleRec((Rectangle){ a.x - 1, a.y - 1, 2, 2 }, (Color){ 255, 230, 140, 255 });
         }
@@ -236,8 +328,11 @@ void render_world(const Game *g) {
     DrawClouds(g->time);
     DrawBackdrop(0.3f, 90, 34, 0.0073f, 2.4f, C_MID);
     DrawTerrain(&g->world);
+    DrawWater(&g->world, g->time);
+    DrawRocks(&g->world);
     DrawAirstrip(&g->world);
     for (int i = 0; i < g->world.numTargets; i++) DrawTarget(&g->targets[i], g->time);
+    DrawBirds(g);
     DrawShots(g);
     for (int i = 0; i < g->numEnemies; i++)
         if (g->enemies[i].alive)
@@ -277,6 +372,7 @@ static void DrawMiniMap(const Game *g, int me) {
     for (int px = 0; px < w; px += 2) {
         int gh = (int)(world_height(&g->world, px / sx) * sy) + 2;
         DrawRectangle(x0 + px, y0 + h - gh, 2, gh, (Color){ 74, 92, 62, 255 });
+        if (world_water(&g->world, px / sx)) DrawRectangle(x0 + px, y0 + h - gh, 2, 2, (Color){ 96, 150, 190, 255 });
     }
 #define MX(wx) (x0 + (wx) * sx)
 #define MY(wy) (y0 + h - 2 - (wy) * sy)
@@ -337,11 +433,15 @@ void render_hud(const Game *g, int me, int highScore) {
     DrawText("ARMOUR", x + 150, VIEW_H + 60, 10, C_DIM);
     for (int i = 0; i < game_max_hp(g); i++)
         DrawRectangle(x + 152 + i * 14, VIEW_H + 74, 10, 10, i < p->hp ? C_TEAL : C_PANEL_2);
+    DrawText("ENGINE", x + 210, VIEW_H + 60, 10, p->engineHits ? C_WARN : C_DIM);       /* three birds stop it */
+    for (int i = 0; i < 3; i++)
+        DrawRectangle(x + 212 + i * 14, VIEW_H + 74, 10, 10, i < 3 - p->engineHits ? (p->engineHits ? C_WARN : C_TEAL) : C_PANEL_2);
 
     /* words over the view */
     if (pl->msgTimer > 0) TextCentred(pl->msg, 150, 40, C_INK);
     if (p->alive && p->stalled && fmodf(g->time, 0.3f) < 0.18f) TextCentred("STALL", 210, 30, C_WARN);
     else if (p->alive && pl->fuel <= 0 && !p->grounded) TextCentred("NO FUEL", 210, 30, C_WARN);
+    else if (p->alive && p->engineHits >= 3 && !p->grounded) TextCentred("ENGINE DEAD", 210, 30, C_WARN);
     if (pl->autopilot) DrawText("AUTOPILOT: HOME", 22, 16, 20, C_TEAL);
     if (p->alive && p->grounded && g->time < 12 && g->round == 1 && g->score == 0)
         TextCentred("X to open the throttle, then  ,  to lift the nose", 250, 20, C_INK);

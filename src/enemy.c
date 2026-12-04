@@ -28,13 +28,14 @@ static void Spawn(Game *g, Plane *e, float x) {
     e->fireCd = 1;
 }
 
-/* Called at the start of every round: planes already in the air stay, reinforcements join. */
+/* Called at the start of every round, with numEnemies saying how many are already in the air:
+   those stay, reinforcements join. */
 void enemies_setup(Game *g) {
     int n = enemy_count(g);
     for (int i = 0; i < MAX_ENEMIES; i++) {
         Plane *e = &g->enemies[i];
         if (i >= n) e->alive = false;
-        else if (i >= g->numEnemies || g->round == 1) Spawn(g, e, clampf(WORLD_W * 0.55f + i * 800, 0, WORLD_W - 150));
+        else if (i >= g->numEnemies) Spawn(g, e, clampf(WORLD_W * 0.55f + i * 800, 0, WORLD_W - 150));
     }
     g->numEnemies = n;
 }
@@ -78,7 +79,7 @@ static PlaneCtl Think(Game *g, Plane *e, int index, float dt) {
     /* turn round over the top rather than through the ground */
     if (facing * side < 0 && e->y - world_height(w, e->x) < 420) des = side > 0 ? 1.0f : PI - 1.0f;
     /* pull up for rising ground, ease off under the ceiling, and dive a little when slow */
-    float ahead = fmaxf(world_height(w, e->x + cosf(e->angle) * 170), world_height(w, e->x));
+    float ahead = world_rise(w, e->x, facing, 300);
     if (e->y + sinf(e->angle) * 170 - ahead < 70 || e->y - world_height(w, e->x) < 60) des = facing > 0 ? 0.6f : PI - 0.6f;
     else if (e->speed < 125 && sinf(des) > 0.1f) des = facing > 0 ? -0.15f : PI + 0.15f;
     if (e->y > CEILING - 100 && sinf(des) > 0) des = facing > 0 ? -0.2f : PI + 0.2f;

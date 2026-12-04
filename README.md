@@ -24,10 +24,13 @@ release builds.
 
 ## Playing
 
-Destroy every ground target (huts, fuel depots, factories and tanks) to clear the round. The next
-round starts on the same landscape with quicker tank guns. The first two rounds have no enemy
-planes; one joins in round three and a second in round five, and they get sharper each round.
-There is no last round: play for the best score, which is saved.
+Destroy every target (huts, fuel depots, factories, tanks and the gunboats on the lakes) to clear
+the round, then fly home: the next round starts only once you have landed and stopped, and in a
+two-player game once both of you have. Each round has a landscape of its own, taller, steeper
+and more broken than the last up to the eighth, with more lakes, rocks and birds and quicker
+guns. The first two rounds have no enemy planes; one joins in round three and a second in round
+five, and they get sharper each round. There is no last round: play for the best score, which
+is saved.
 
 | Key | Action |
 | --- | --- |
@@ -53,8 +56,17 @@ Things to know:
 - To **land**, come in to your own runway shallow, slow and wheels-down. Facing left, that means
   flipped. Too fast or too hard and the plane **bounces**: it hops back into the air a little
   slower and settles again by itself if you leave the nose alone, so start early on the runway.
-  A steep dive, a stall or wheels-up is still a crash. Stop with the throttle closed and the
-  ground crew refuel, rearm and repair you.
+  Open ground and hillsides bounce you too, as long as you touch wheels-down, shallow to the
+  slope and fast enough to keep flying, but you can only land on the runway. A steep dive, a
+  stall or wheels-up is still a crash. Stop with the throttle closed and the ground crew refuel,
+  rearm and repair you.
+- **Lakes** cannot be bounced off or landed on: touch the water and the plane is lost.
+- **Rocks** lie on stretches of open ground. Touch down on them and the plane is flung up
+  nose-high and much slower, its nose swinging and the controls heavy for a second or two; too
+  slow and it is wrecked.
+- **Birds** fly in flocks over the enemy's country. Fly into one and it goes through the engine:
+  the first two strikes each cost power, the third stops it. The ENGINE lights show what is left,
+  and the ground crew mend it when you are parked at home. Birds can be shot.
 - You lose a life by crashing, being shot down, colliding, or running the tank dry.
 - The strip along the bottom shows fuel, ammunition, bombs and speed, a mini-map of the whole
   world (you in white, enemy planes orange, targets red, home strip teal), score, lives and armour.
@@ -89,7 +101,8 @@ local network, not the internet. macOS and Linux only.
 | `src/game.c` | Rules: player, shots, bombs, targets, rounds, autopilot |
 | `src/plane.c` | The flight model shared by the player and the enemy |
 | `src/enemy.c` | Enemy pilots |
-| `src/world.c` | The landscape and where the targets stand |
+| `src/world.c` | Each round's landscape: hills, lakes, rocks, and where the targets stand |
+| `src/birds.c` | The flocks of birds |
 | `src/render.c` | All drawing: world, planes, effects, HUD, mini-map, menu |
 | `src/net.c` | Two-player networking: sockets, finding hosts, sending the state of play, the guest flying on ahead |
 | `src/screen.c` | Full screen, covering the whole display on a Mac |

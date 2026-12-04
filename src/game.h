@@ -19,7 +19,7 @@
 #define TERRAIN_N    (9600 / TERRAIN_STEP + 1)
 
 /* ---------- things to destroy ---------- */
-enum { T_HUT, T_DEPOT, T_FACTORY, T_TANK, T_KINDS };
+enum { T_HUT, T_DEPOT, T_FACTORY, T_TANK, T_SHIP, T_KINDS };       /* a ship lies on a lake */
 #define MAX_TARGETS 16
 extern const float targetW[T_KINDS], targetH[T_KINDS];
 extern const int   targetHp[T_KINDS], targetScore[T_KINDS];
@@ -29,20 +29,30 @@ typedef struct {
     float x0, x, y;                     /* x0 is where it was placed; tanks trundle about around it */
     int   hp;
     bool  alive;
-    float cd, flash;                    /* tank gun cooldown; white flash when hit */
-    float aim;                          /* tank gun elevation, radians */
+    float cd, flash;                    /* gun cooldown (tanks and ships); white flash when hit */
+    float aim;                          /* gun elevation, radians */
 } Target;
 
+#define MAX_LAKES 5
+#define MAX_ROCKS 24
 typedef struct {
-    float h[TERRAIN_N];                 /* ground height every TERRAIN_STEP units */
+    int   level;                        /* the round this landscape was made for: each is rougher than the last */
+    float h[TERRAIN_N];                 /* ground height every TERRAIN_STEP units; under a lake, its bed */
     float homeX, homeY, stripHalf;      /* the home airstrip: centre, level, half its length */
-    int   numTargets;                   /* where the enemy's ground targets stand, the same every round */
+    int   numTargets;                   /* where the enemy's targets stand */
     float targetX[MAX_TARGETS];
     int   targetKind[MAX_TARGETS];
+    int   numRocks;                     /* stretches of open ground strewn with boulders */
+    float rockX[MAX_ROCKS], rockHalf[MAX_ROCKS];
+    int   numLakes;
+    float lakeX[MAX_LAKES], lakeHalf[MAX_LAKES], lakeY[MAX_LAKES];     /* centre, half its width, water level */
 } World;
 
-void  world_init(World *w);
-float world_height(const World *w, float x);
+void  world_init(World *w, int level);                  /* the same landscape every time for the same level */
+float world_height(const World *w, float x);            /* the top of whatever is there: ground, or water */
+bool  world_water(const World *w, float x);
+bool  world_rocky(const World *w, float x);
+float world_rise(const World *w, float x, float dir, float reach);
 
 /* ---------- planes ---------- */
 #define V_MAX  270.0f                   /* level speed at full throttle */
@@ -55,12 +65,14 @@ typedef struct {
     bool  flipped;                      /* rolled over; facing left a plane must be flipped to be wheels-down */
     bool  grounded, stalled, alive, isEnemy;
     int   hp;
+    int   engineHits;                   /* birds through the engine: each costs power, the third stops it */
     float fireCd, bombCd, respawn, propPhase;
+    float wobble;                       /* thrown about by rocks: the nose swings and the stick is heavy for this long */
     float hop;                          /* just bounced off the runway: the nose settles by itself for this long */
 } Plane;
 
 typedef struct { float pitch, throttle; bool flip; } PlaneCtl;     /* pitch +1 = counter-clockwise */
-enum { EV_NONE, EV_CRASH, EV_LAND, EV_BOUNCE };
+enum { EV_NONE, EV_CRASH, EV_LAND, EV_BOUNCE, EV_ROCKS };
 
 float clampf(float v, float lo, float hi);
 float angdiff(float to, float from);
@@ -85,7 +97,7 @@ typedef struct {
 
 typedef struct { float x, y, vx, vy; bool live, hostile; } Bullet;
 typedef struct { float x, y, vx, vy; bool live; } Bomb;
-enum { P_FIRE, P_SMOKE, P_DEBRIS, P_SPARK };
+enum { P_FIRE, P_SMOKE, P_DEBRIS, P_SPARK, P_SPLASH, P_FEATHER };
 typedef struct { float x, y, vx, vy, life, span, size; int kind; } Particle;
 
 /* Sounds the simulation asks for; the main loop plays them and clears the bits. */
@@ -105,6 +117,7 @@ typedef struct {
     float apDir;                        /* which way the autopilot is making its approach, +1 or -1 */
     bool  apOut;                        /* it is flying out to the right first, to come back in lower */
     float deadTimer;                    /* counts down to the respawn after a death */
+    float struck;                       /* just hit a bird: the rest of the flock can do no more harm for this long */
     char  msg[48];                      /* banner across this player's view */
     float msgTimer;
 } Pilot;
@@ -120,13 +133,15 @@ typedef struct {
     int   numEnemies;
     Target   targets[MAX_TARGETS];
     int      targetsLeft;
+    unsigned birds;                     /* one bit for each bird still flying; where they are follows from the time */
     Bullet   bullets[MAX_BULLETS];
     Bomb     bombs[MAX_BOMBS];
     Particle parts[MAX_PARTS];
     int      nextPart;
     int      score, round;
     int      state;                     /* ST_... */
-    float    roundTimer;                /* counts down to the next round once every target is gone */
+    bool     cleared;                   /* every target is gone: the round ends once everyone has landed */
+    float    roundTimer;                /* then counts down to the next round */
     float    shake;                     /* screen shake after a blast, fading */
     unsigned sfx, rng;
     float time;
@@ -134,6 +149,7 @@ typedef struct {
 } Game;
 
 void game_new(Game *g, int pilots);
+void game_start_round(Game *g, int round);                      /* new landscape, targets, enemies and birds */
 void game_update(Game *g, const Input in[MAX_PILOTS], float dt);
 void game_camera(Game *g, int me, float dt);                    /* follow pilot `me` */
 void game_drop_pilot(Game *g, int who);                         /* they have left the game */
@@ -142,6 +158,15 @@ float game_rnd(Game *g);
 void game_fire_gun(Game *g, const Plane *p, bool hostile);
 int  game_max_hp(const Game *g);
 void game_explode(Game *g, float x, float y, float size);
+
+/* ---------- birds (birds.c) ---------- */
+#define MAX_FLOCKS 5
+#define FLOCK      6
+int  bird_count(const Game *g);
+void bird_at(const Game *g, int i, float *x, float *y, float *dir);
+void birds_update(Game *g);
+void game_emit(Game *g, int kind, float x, float y, float vx, float vy, float life, float size);
+void game_engine_hit(Game *g, Pilot *pl);
 
 int  enemy_count(const Game *g);
 void enemies_setup(Game *g);
