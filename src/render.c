@@ -236,6 +236,9 @@ void render_world(const Game *g) {
     DrawAirstrip(&g->world);
     for (int i = 0; i < g->world.numTargets; i++) DrawTarget(&g->targets[i], g->time);
     DrawShots(g);
+    for (int i = 0; i < g->numEnemies; i++)
+        if (g->enemies[i].alive)
+            DrawBiplane(&g->enemies[i], (Color){ 150, 62, 60, 255 }, (Color){ 70, 66, 78, 255 }, (Color){ 36, 34, 44, 255 });
     if (g->player.alive)
         DrawBiplane(&g->player, (Color){ 232, 220, 190, 255 }, (Color){ 244, 238, 220, 255 }, (Color){ 46, 122, 130, 255 });
     DrawParticles(g);
@@ -278,6 +281,8 @@ static void DrawMiniMap(const Game *g) {
         const Target *t = &g->targets[i];
         if (t->alive) DrawRectangle((int)MX(t->x) - 2, (int)MY(t->y) - 4, 4, 4, (Color){ 224, 84, 76, 255 });
     }
+    for (int i = 0; i < g->numEnemies; i++)
+        if (g->enemies[i].alive) DrawRectangle((int)MX(g->enemies[i].x) - 2, (int)MY(g->enemies[i].y) - 2, 4, 4, (Color){ 250, 170, 70, 255 });
     /* the part of the world on screen */
     DrawRectangleLines((int)MX(g->camX), y0, (int)(SCREEN_W * sx), h, (Color){ 255, 255, 255, 50 });
     const Plane *p = &g->player;

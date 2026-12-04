@@ -52,6 +52,7 @@ static Input DemoInput(int frame) {
 }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "--selftest") == 0) return selftest();
     int shotFrames = argc > 3 ? atoi(argv[3]) : 300;
     const char *shot = argc > 2 && strcmp(argv[1], "--shot") == 0 ? argv[2] : NULL;   /* save a picture and quit */
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);

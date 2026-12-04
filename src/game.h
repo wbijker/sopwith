@@ -79,6 +79,7 @@ typedef struct {
 #define AMMO_MAX    240
 #define BOMBS_MAX   5
 #define FUEL_MAX    100.0f
+#define MAX_ENEMIES 5
 
 typedef struct { float x, y, vx, vy, life; bool live, hostile; } Bullet;
 typedef struct { float x, y, vx, vy; bool live; } Bomb;
@@ -94,6 +95,8 @@ enum { ST_PLAY, ST_DEAD, ST_OVER };
 typedef struct {
     World world;
     Plane player;
+    Plane enemies[MAX_ENEMIES];
+    int   numEnemies;
     bool  expert;
     Target   targets[MAX_TARGETS];
     int      targetsLeft;
@@ -117,11 +120,20 @@ typedef struct {
 
 void game_new(Game *g, bool expert);
 void game_update(Game *g, Input in, float dt);
+float game_rnd(Game *g);
+void game_fire_gun(Game *g, const Plane *p, bool hostile);
 int  game_max_hp(const Game *g);
 void game_explode(Game *g, float x, float y, float size);
+
+int  enemy_count(const Game *g);
+void enemies_setup(Game *g);
+void enemies_update(Game *g, float dt);
+void enemy_kill(Game *g, Plane *e, bool byPlayer);
 
 /* ---------- drawing ---------- */
 void render_world(const Game *g);
 void render_hud(const Game *g, int highScore);
+
+int selftest(void);
 
 #endif

@@ -12,6 +12,7 @@ static float Rnd(Game *g) {             /* 0..1; the game keeps its own generato
     g->rng = g->rng * 1664525u + 1013904223u;
     return ((g->rng >> 8) & 0xFFFF) / 65535.0f;
 }
+float game_rnd(Game *g) { return Rnd(g); }
 static float Rnd2(Game *g) { return Rnd(g) * 2 - 1; }
 
 static void Emit(Game *g, int kind, float x, float y, float vx, float vy, float life, float size) {
@@ -37,7 +38,7 @@ static void SpawnBullet(Game *g, float x, float y, float vx, float vy, float lif
         if (!g->bullets[i].live) { g->bullets[i] = (Bullet){ x, y, vx, vy, life, true, hostile }; return; }
 }
 
-static void FireGun(Game *g, const Plane *p, bool hostile) {
+void game_fire_gun(Game *g, const Plane *p, bool hostile) {
     float c = cosf(p->angle), s = sinf(p->angle);
     SpawnBullet(g, p->x + c * 26, p->y + s * 26, c * (BULLET_V + p->speed), s * (BULLET_V + p->speed), 0.8f, hostile);
     g->sfx |= SFX_GUN;
@@ -49,7 +50,7 @@ static void Say(Game *g, const char *text, float secs) {
 }
 
 /* ---------- the player ---------- */
-int game_max_hp(const Game *g) { return g->expert ? 2 : 4; }       /* bullet hits a plane can take */
+int game_max_hp(const Game *g) { return g->expert ? 3 : 4; }       /* bullet hits a plane can take */
 
 /* Put the player's plane back on the runway, engine idling, facing the enemy, fully loaded. */
 static void ResetPlayer(Game *g) {
@@ -125,6 +126,30 @@ static void DamageTarget(Game *g, Target *t, int dmg) {
     game_explode(g, t->x, t->y + targetH[t->kind] * 0.5f, t->kind == T_DEPOT ? 2.0f : t->kind == T_FACTORY ? 1.7f : 1.2f);
 }
 
+/* A tank tracks the player with its gun and lobs a shell whenever they stray into range. */
+static void TankGun(Game *g, Target *t, float dt) {
+    const Plane *p = &g->player;
+    float gx = t->x, gy = t->y + targetH[T_TANK] - 5;
+    float dx = p->x - gx, dy = p->y - gy, dist = hypotf(dx, dy);
+    float range = g->expert ? 560 : 420;
+    const float shellV = 330;
+    t->cd -= dt;
+    float want = PI * 0.75f;
+    bool inRange = p->alive && !p->grounded && dy > 30 && dist < range;
+    if (inRange) {
+        float lead = dist / shellV * (g->expert ? 1.0f : 0.5f);
+        want = atan2f(dy + sinf(p->angle) * p->speed * lead, dx + cosf(p->angle) * p->speed * lead);
+        want = clampf(want, 0.15f, PI - 0.15f);
+    }
+    t->aim += clampf(angdiff(want, t->aim), -1.6f * dt, 1.6f * dt);
+    if (inRange && t->cd <= 0 && fabsf(angdiff(want, t->aim)) < 0.08f) {
+        SpawnBullet(g, gx + cosf(t->aim) * 22, gy + sinf(t->aim) * 22, cosf(t->aim) * shellV, sinf(t->aim) * shellV, 1.7f, true);
+        Emit(g, P_SMOKE, gx + cosf(t->aim) * 24, gy + sinf(t->aim) * 24, 0, 10, 0.5f, 5);
+        t->cd = fmaxf(0.9f, (g->expert ? 1.5f : 2.4f) - 0.1f * (g->round - 1));
+        g->sfx |= SFX_SHELL;
+    }
+}
+
 static void UpdateTargets(Game *g, float dt) {
     for (int i = 0; i < g->world.numTargets; i++) {
         Target *t = &g->targets[i];
@@ -133,6 +158,7 @@ static void UpdateTargets(Game *g, float dt) {
         if (t->kind == T_TANK) {        /* tanks patrol their pad */
             t->x = t->x0 + 60 * sinf(g->time * 0.25f + i);
             t->y = world_height(&g->world, t->x);
+            TankGun(g, t, dt);
         }
     }
 }
@@ -151,7 +177,26 @@ static void UpdateBullets(Game *g, float dt) {
             b->live = false;
             continue;
         }
-        if (b->hostile) continue;
+        if (b->hostile) {
+            Plane *p = &g->player;
+            if (p->alive && hypotf(b->x - p->x, b->y - p->y) < 14) {
+                b->live = false;
+                for (int n = 0; n < 4; n++) Emit(g, P_SPARK, b->x, b->y, Rnd2(g) * 90, Rnd2(g) * 90, 0.3f, 2);
+                g->sfx |= SFX_HIT;
+                if (--p->hp <= 0) KillPlayer(g, "SHOT DOWN");
+            }
+            continue;
+        }
+        for (int k = 0; k < g->numEnemies && b->live; k++) {
+            Plane *e = &g->enemies[k];
+            if (e->alive && hypotf(b->x - e->x, b->y - e->y) < 15) {
+                b->live = false;
+                for (int n = 0; n < 4; n++) Emit(g, P_SPARK, b->x, b->y, Rnd2(g) * 90, Rnd2(g) * 90, 0.3f, 2);
+                g->sfx |= SFX_HIT;
+                if (--e->hp <= 0) enemy_kill(g, e, true);
+            }
+        }
+        if (!b->live) continue;
         for (int k = 0; k < g->world.numTargets; k++)
             if (InTarget(&g->targets[k], b->x, b->y, 2)) {
                 for (int n = 0; n < 3; n++) Emit(g, P_SPARK, b->x, b->y, Rnd2(g) * 90, 40 + Rnd(g) * 90, 0.3f, 2);
@@ -168,6 +213,8 @@ static void Blast(Game *g, float x, float y) {
         Target *t = &g->targets[k];
         if (InTarget(t, x, y, BLAST_R)) DamageTarget(g, t, 10);
     }
+    for (int k = 0; k < g->numEnemies; k++)
+        if (g->enemies[k].alive && hypotf(g->enemies[k].x - x, g->enemies[k].y - y) < BLAST_R + 10) enemy_kill(g, &g->enemies[k], true);
     Plane *p = &g->player;
     if (p->alive && hypotf(p->x - x, p->y - y) < BLAST_R + 6) KillPlayer(g, "CAUGHT IN THE BLAST");    /* too low, too slow */
 }
@@ -213,7 +260,7 @@ static void UpdatePlayer(Game *g, Input in, float dt) {
     p->fireCd -= dt;
     p->bombCd -= dt;
     if (in.fire && p->fireCd <= 0 && g->ammo > 0) {
-        FireGun(g, p, false);
+        game_fire_gun(g, p, false);
         g->ammo--;
         p->fireCd = 0.1f;
     }
@@ -229,12 +276,26 @@ static void UpdatePlayer(Game *g, Input in, float dt) {
                 break;
             }
     }
+    for (int k = 0; k < g->numEnemies; k++) {                   /* mid-air collision */
+        Plane *e = &g->enemies[k];
+        if (e->alive && hypotf(e->x - p->x, e->y - p->y) < 22) {
+            enemy_kill(g, e, true);
+            KillPlayer(g, "COLLISION");
+            return;
+        }
+    }
     for (int k = 0; k < g->world.numTargets; k++)               /* flying into a building */
         if (InTarget(&g->targets[k], p->x, p->y, 8)) {
             DamageTarget(g, &g->targets[k], 6);
             KillPlayer(g, "CRASHED");
             return;
         }
+}
+
+/* A plane that has taken hits trails smoke. */
+static void TrailSmoke(Game *g, const Plane *p, bool hurt, float dt) {
+    if (p->alive && hurt && Rnd(g) < 14 * dt)
+        Emit(g, P_SMOKE, p->x - cosf(p->angle) * 14, p->y - sinf(p->angle) * 14, Rnd2(g) * 8, 6, 0.9f, 4.5f);
 }
 
 static void FollowCamera(Game *g, float dt) {
@@ -258,6 +319,7 @@ void game_new(Game *g, bool expert) {
     g->round = 1;
     ResetPlayer(g);
     SetupTargets(g);
+    enemies_setup(g);
 }
 
 void game_update(Game *g, Input in, float dt) {
@@ -279,9 +341,13 @@ void game_update(Game *g, Input in, float dt) {
         } else if ((g->roundTimer -= dt) <= 0) {
             g->round++;
             SetupTargets(g);
+            enemies_setup(g);
         }
     }
     UpdatePlayer(g, in, dt);
+    enemies_update(g, dt);
+    TrailSmoke(g, &g->player, g->player.hp * 2 <= game_max_hp(g), dt);
+    for (int i = 0; i < g->numEnemies; i++) TrailSmoke(g, &g->enemies[i], g->enemies[i].hp < 2, dt);
     UpdateTargets(g, dt);
     UpdateBullets(g, dt);
     UpdateBombs(g, dt);
