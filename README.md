@@ -58,7 +58,8 @@ Things to know:
 - To **land**, come in to your own runway shallow, slow and wheels-down. Facing left, that means
   flipped. Too fast or too hard and the plane **bounces**: it hops back into the air a little
   slower and settles again by itself if you leave the nose alone, so start early on the runway.
-  Open ground and hillsides bounce you too, as long as you touch wheels-down, shallow to the
+  Open ground and hillsides bounce you too, at the cost of one **armour** each time (the bounce
+  that takes your last one destroys the plane), as long as you touch wheels-down, shallow to the
   slope and fast enough to keep flying, but you can only land on the airfield: the runway and
   the level ground just off its ends. The wheels forgive a good deal there, including running
   out of speed a little above the ground, and rolling slowly off the end only stops you. A steep

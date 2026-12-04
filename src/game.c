@@ -392,6 +392,12 @@ static void UpdatePilot(Game *g, Pilot *pl, Input in, float dt) {
         if (g->shake < 0.2f) g->shake = 0.2f;
         g->sfx |= SFX_HIT | SFX_LAND;
     }
+    /* open ground is hard on the undercarriage: every bounce off it, grass or rocks, costs one
+       armour, and the one that takes the last is the end of the plane. The airfield is kinder. */
+    if ((ev == EV_BOUNCE || ev == EV_ROCKS) && !world_field(&g->world, p->x) && --p->hp <= 0) {
+        KillPilot(g, pl, "SHAKEN TO PIECES");
+        return;
+    }
     if (!p->grounded || p->speed > 1 || p->throttle > 0)
         pl->fuel = fmaxf(0, pl->fuel - (0.3f + 0.7f * p->throttle) * 0.9f * dt);
     if (p->grounded && p->speed < 5 && p->throttle < 0.05f) Service(g, pl, dt);

@@ -209,6 +209,23 @@ static void TestLanding(void) {
         CHECK(hit && ME.lives == lives && p->alive && !p->grounded && p->y - WHEEL > world_height(w, p->x) + 5,
               "a touch on open ground at x=%.0f facing %s should bounce and fly on (%s)", x, dir > 0 ? "right" : "left", hit ? ME.msg : "never touched");
     }
+    /* each such bounce costs one armour, and the one that takes the last destroys the plane */
+    p = Airborne(1900, 8, -0.12f, 230);
+    for (int k = 0; k < MAX_TARGETS; k++) g.targets[k].alive = false;
+    lives = ME.lives;
+    Run((Input){ 0 }, 0.5f);
+    CHECK(p->alive && p->hp == game_max_hp(&g) - 1, "a bounce off open ground should cost one armour (%d left)", p->hp);
+    p = Airborne(1900, 8, -0.12f, 230);
+    for (int k = 0; k < MAX_TARGETS; k++) g.targets[k].alive = false;
+    p->hp = 1;
+    lives = ME.lives;
+    Run((Input){ 0 }, 0.5f);
+    CHECK(ME.lives == lives - 1 && !p->alive, "a bounce with one armour left should destroy the plane (%s)", ME.msg);
+    /* but a bounce on the runway costs nothing */
+    p = Airborne(500, 0, -0.08f, 250);
+    p->y = w->homeY + WHEEL + 6;
+    Run((Input){ .throttle = -1 }, 5);
+    CHECK(p->grounded && p->hp == game_max_hp(&g), "bouncing on the runway should not cost armour (%d left)", p->hp);
     /* a dive into it is still a crash */
     p = Airborne(3000, 20, -0.7f, 230);
     lives = ME.lives;
