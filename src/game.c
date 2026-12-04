@@ -65,6 +65,7 @@ static void ResetPlayer(Game *g) {
     g->bombsLeft = BOMBS_MAX;
     g->fuel = FUEL_MAX;
     g->state = ST_PLAY;
+    g->autopilot = false;
     for (int i = 0; i < MAX_BULLETS; i++) if (g->bullets[i].hostile) g->bullets[i].live = false;
 }
 
@@ -244,11 +245,72 @@ static void UpdateParticles(Game *g, float dt) {
     }
 }
 
+/* ---------- flying home on H ----------
+   The autopilot heads for the strip above the ground, comes down a steady slope to a point
+   near the runway's near end, and holds the wheels just off it until they touch. There is a
+   hill hard against the left end of the strip, so unless the plane is already low on that side
+   it lands from the right: if it is too high, too fast or on the wrong side it first flies out
+   to the right, turns round over the top and comes back in. */
+static PlaneCtl Autopilot(Game *g, float dt) {
+    Plane *p = &g->player;
+    const World *w = &g->world;
+    PlaneCtl c = { 0 };
+    if (p->grounded) {
+        p->throttle = 0;
+        if (p->speed < 1) g->autopilot = false;
+        return c;
+    }
+    float level = w->homeY + WHEEL, dir, alt, want;
+    const float look = 110;
+    if (g->apDir == 0) {                                        /* just switched on: pick an approach */
+        g->apDir = p->x < w->homeX - w->stripHalf ? 1 : -1;
+        g->apOut = false;
+    }
+    float touchX = w->homeX - g->apDir * (w->stripHalf - 70);
+    float dist = (touchX - p->x) * g->apDir;                    /* still to go before the wheels should touch */
+    if (!g->apOut) {
+        bool tooHigh = dist < 1400 && p->y - level > fmaxf(dist, 0) * 0.30f + 40;
+        bool tooFast = dist < 200 && p->speed > 185;
+        bool past = dist < -(2 * w->stripHalf - 130);
+        if (tooHigh || tooFast || past) g->apOut = true;
+    }
+    if (g->apOut && p->x > w->homeX + w->stripHalf + 1200) {    /* far enough out: turn back and land leftwards */
+        g->apOut = false;
+        g->apDir = -1;
+        touchX = w->homeX + w->stripHalf - 70;
+        dist = p->x - touchX;
+    }
+    if (g->apOut) {
+        dir = 1;
+        alt = fmaxf(level + 190, fmaxf(world_height(w, p->x + look), world_height(w, p->x + 50)) + 80);
+        want = 0.9f;
+    } else {
+        dir = g->apDir;
+        float aimD = dist - look;
+        alt = level + (aimD > 0 ? fminf(aimD * 0.16f, 380) : -8);
+        if (aimD > 80) alt = fmaxf(alt, fmaxf(world_height(w, p->x + dir * look), world_height(w, p->x + dir * 50)) + 75);
+        want = dist > 1600 ? 0.9f : 0.48f;
+    }
+    float pitch = clampf(atan2f(alt - p->y, look), -0.45f, 0.6f);
+    float des = dir > 0 ? pitch : PI - pitch;
+    if (cosf(p->angle) * dir < 0) {                             /* facing the wrong way: turn round over the top */
+        des = dir > 0 ? 0.9f : PI - 0.9f;
+        want = 0.9f;
+    } else p->flipped = dir < 0;
+    if (p->speed < 115 && want < 0.7f) want = 0.7f;
+    p->throttle += clampf(want - p->throttle, -1.2f * dt, 1.2f * dt);
+    c.pitch = clampf(angdiff(des, p->angle) * 5, -1, 1);
+    return c;
+}
+
 /* ---------- one step of the player ---------- */
 static void UpdatePlayer(Game *g, Input in, float dt) {
     Plane *p = &g->player;
     if (!p->alive) return;
     PlaneCtl c = { in.pitch, in.throttle, in.flip };
+    if (in.home) { g->autopilot = !g->autopilot; g->apDir = 0; }
+    if (in.pitch != 0 || in.throttle != 0 || in.flip) g->autopilot = false;     /* touching the controls takes over */
+    if (g->autopilot) c = Autopilot(g, dt);
     bool wasStalled = p->stalled;
     int ev = plane_step(p, &g->world, c, g->fuel > 0, dt);
     if (ev == EV_CRASH) { KillPlayer(g, g->fuel <= 0 ? "OUT OF FUEL" : wasStalled ? "STALLED AND CRASHED" : "CRASHED"); return; }

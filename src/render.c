@@ -329,6 +329,48 @@ void render_hud(const Game *g, int highScore) {
     if (g->msgTimer > 0) TextCentred(g->msg, 150, 40, C_INK);
     if (p->alive && p->stalled && fmodf(g->time, 0.3f) < 0.18f) TextCentred("STALL", 210, 30, C_WARN);
     else if (p->alive && g->fuel <= 0 && !p->grounded) TextCentred("NO FUEL", 210, 30, C_WARN);
+    if (g->autopilot) DrawText("AUTOPILOT: HOME", 22, 16, 20, C_TEAL);
     if (p->alive && p->grounded && g->time < 12 && g->round == 1 && g->score == 0)
         TextCentred("X to open the throttle, then  ,  to lift the nose", 250, 20, C_INK);
+}
+
+/* A dimmed view with a title and a line under it: pause and game over. */
+void render_overlay(const char *title, const char *hint) {
+    DrawRectangle(0, 0, SCREEN_W, VIEW_H, (Color){ 16, 16, 28, 150 });
+    TextCentred(title, 220, 70, C_INK);
+    TextCentred(hint, 310, 20, C_INK);
+}
+
+void render_menu(const Game *g, const int best[2], int choice) {
+    DrawRectangle(0, 0, SCREEN_W, SCREEN_H, (Color){ 16, 16, 28, 120 });
+    TextCentred("CANVAS WINGS", 70, 90, C_INK);
+    TextCentred("bomb the enemy's works, mind your fuel, get home in one piece", 168, 20, (Color){ 250, 214, 150, 255 });
+
+    const char *names[2] = { "NOVICE", "EXPERT" };
+    const char *notes[2] = { "fewer, slower enemy pilots; four lives", "sharp-eyed enemies, quick tank guns; three lives" };
+    for (int i = 0; i < 2; i++) {
+        int x = SCREEN_W / 2 - 330 + i * 340, y = 226;
+        DrawRectangle(x, y, 320, 96, i == choice ? (Color){ 46, 122, 130, 235 } : (Color){ 30, 32, 42, 215 });
+        DrawRectangleLines(x, y, 320, 96, i == choice ? C_INK : (Color){ 70, 72, 86, 255 });
+        DrawText(TextFormat("%d  %s", i + 1, names[i]), x + 18, y + 12, 30, C_INK);
+        DrawText(notes[i], x + 18, y + 50, 10, C_INK);
+        DrawText(TextFormat("BEST %06d", best[i]), x + 18, y + 72, 10, (Color){ 250, 214, 150, 255 });
+    }
+    TextCentred("1 or 2 to choose, Enter to fly", 338, 20, C_INK);
+
+    static const char *keys[][2] = {
+        { ",  or  Left", "nose up (rotate counter-clockwise)" }, { "/  or  Right", "nose down (rotate clockwise)" },
+        { ".", "flip over; on the ground, turn round" },         { "X  or  Up", "more throttle" },
+        { "Z  or  Down", "less throttle" },                       { "Space", "machine gun" },
+        { "B", "drop a bomb" },                                   { "H", "fly home and land by itself" },
+        { "S", "sound on or off" },                               { "P / Esc", "pause / back to this menu" },
+    };
+    DrawRectangle(SCREEN_W / 2 - 330, 384, 660, 150, (Color){ 30, 32, 42, 215 });
+    for (int i = 0; i < 10; i++) {
+        int x = SCREEN_W / 2 - 312 + (i % 2) * 330, y = 398 + (i / 2) * 26;
+        DrawText(keys[i][0], x, y, 10, (Color){ 250, 214, 150, 255 });
+        DrawText(keys[i][1], x + 92, y, 10, C_INK);
+    }
+    TextCentred("Stop on your own runway with the throttle closed to refuel, rearm and repair.", 552, 10, C_INK);
+    (void)g;
 }

@@ -106,6 +106,9 @@ typedef struct {
     int      nextPart;
     int      ammo, bombsLeft, score;
     float    fuel;
+    bool     autopilot;                 /* H: the plane flies itself home and lands */
+    float    apDir;                     /* which way the autopilot is making its approach, +1 or -1 */
+    bool     apOut;                     /* it is flying out to the right first, to come back in lower */
     int      lives, round;
     int      state;                     /* ST_... */
     float    stateTimer;                /* counts down to the respawn after a death */
@@ -133,6 +136,8 @@ void enemy_kill(Game *g, Plane *e, bool byPlayer);
 /* ---------- drawing ---------- */
 void render_world(const Game *g);
 void render_hud(const Game *g, int highScore);
+void render_menu(const Game *g, const int best[2], int choice);
+void render_overlay(const char *title, const char *hint);
 
 int selftest(void);
 

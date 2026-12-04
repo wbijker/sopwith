@@ -31,6 +31,9 @@ void world_init(World *w) {
         float h = 120 + 55 * sinf(x * 0.0019f + 0.6f) + 38 * sinf(x * 0.0047f + 2.1f)
                 + 16 * sinf(x * 0.0113f + 4.0f) + 6 * sinf(x * 0.031f + 1.3f);
         h += 150 * Bump(x, 3100, 420) + 110 * Bump(x, 6300, 520) + 90 * Bump(x, 8300, 300);
+        /* the home airfield lies in a broad valley, so the hills are gentler near it */
+        float d = clampf((fabsf(x - 700) - 300) / 1200, 0, 1);
+        h = 70 + (h - 70) * (0.25f + 0.75f * d * d * (3 - 2 * d));
         w->h[i] = h < 36 ? 36 : h;
     }
     w->homeX = 700;
