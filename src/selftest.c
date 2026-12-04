@@ -12,7 +12,7 @@ static int fails;
 
 static void TestEnemiesStayAirborne(void) {
     game_new(&g);
-    g.round = 4;
+    g.round = 5;
     enemies_setup(&g);
     int lost = 0;
     for (int f = 0; f < 60 * 180; f++) {
@@ -190,8 +190,18 @@ static void TestWeapons(void) {
     for (int i = 0; i < g.world.numTargets; i++) g.targets[i].alive = false;
     g.targetsLeft = 0;
     Run((Input){ 0 }, 5);
-    CHECK(g.round == 2 && g.targetsLeft == g.world.numTargets && g.numEnemies == 3 && g.score == 500,
+    CHECK(g.round == 2 && g.targetsLeft == g.world.numTargets && g.numEnemies == 0 && g.score == 500,
           "round should roll over (round=%d targets=%d enemies=%d score=%d)", g.round, g.targetsLeft, g.numEnemies, g.score);
+
+    /* no enemy planes at first; one from round three, two from round five, never more */
+    static const int want[] = { 0, 0, 1, 1, 2, 2, 2, 2 };
+    for (int r = 1; r <= 8; r++) {
+        g.round = r;
+        enemies_setup(&g);
+        int flying = 0;
+        for (int i = 0; i < MAX_ENEMIES; i++) flying += g.enemies[i].alive;
+        CHECK(g.numEnemies == want[r - 1] && flying == want[r - 1], "round %d should have %d enemy planes, has %d", r, want[r - 1], flying);
+    }
 }
 
 int selftest(void) {

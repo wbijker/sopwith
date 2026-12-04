@@ -7,9 +7,10 @@
    map at a comfortable height and turns on the player when they come within sight. Later rounds
    give them sharper turns, longer sight and a faster trigger. */
 
+/* The first two rounds are flown against ground fire alone. One enemy plane turns up in round
+   three and a second in round five; there are never more than two. */
 int enemy_count(const Game *g) {
-    int n = g->round + 1;
-    return n > MAX_ENEMIES ? MAX_ENEMIES : n;
+    return g->round >= 5 ? 2 : g->round >= 3 ? 1 : 0;
 }
 
 static float Skill(const Game *g) { return clampf(0.75f + 0.08f * (g->round - 1), 0, 1); }

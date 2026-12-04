@@ -79,7 +79,7 @@ typedef struct {
 #define AMMO_MAX    240
 #define BOMBS_MAX   5
 #define FUEL_MAX    100.0f
-#define MAX_ENEMIES 5
+#define MAX_ENEMIES 2
 
 typedef struct { float x, y, vx, vy; bool live, hostile; } Bullet;
 typedef struct { float x, y, vx, vy; bool live; } Bomb;

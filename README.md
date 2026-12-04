@@ -25,8 +25,9 @@ release builds.
 ## Playing
 
 Destroy every ground target (huts, fuel depots, factories and tanks) to clear the round. The next
-round starts on the same landscape with more, sharper enemy pilots and quicker tank guns. There
-is no last round: play for the best score, which is saved.
+round starts on the same landscape with quicker tank guns. The first two rounds have no enemy
+planes; one joins in round three and a second in round five, and they get sharper each round.
+There is no last round: play for the best score, which is saved.
 
 | Key | Action |
 | --- | --- |
