@@ -1,6 +1,8 @@
 #include "game.h"
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 
 /* ---------- headless rules test: ./wings --selftest ----------
    Runs the simulation with no window and checks the rules that are easy to break. */
@@ -233,7 +235,64 @@ static void TestTwoPilots(void) {
     CHECK(g.state == ST_OVER, "the game should end when nobody is left");
 }
 
+/* A whole network game inside one program: a host and a guest talking over this machine's own
+   loopback address. The guest's controls must fly the second plane on the host, and the guest's
+   copy of the game must end up the same as the host's. */
+static void TestNetwork(void) {
+    static Game seen;                   /* the game as the guest sees it */
+    Net *host = net_host(), *guest = net_guest();
+    CHECK(host && guest, "could not open the network ports (is another copy running?)");
+    if (!host || !guest) { net_close(host); net_close(guest); return; }
+
+    char ips[4][16];
+    int found = 0;
+    for (int i = 0; i < 250 && !found; i++) { net_poll(host); net_poll(guest); found = net_found(guest, ips, 4); usleep(10000); }
+    CHECK(found > 0, "the guest should hear the host announcing its game");
+
+    CHECK(net_join(guest, "127.0.0.1"), "joining should start");
+    for (int i = 0; i < 300 && !(net_ready(host) && net_ready(guest)); i++) { net_poll(host); net_poll(guest); usleep(5000); }
+    CHECK(net_ready(host) && net_ready(guest), "host and guest should connect");
+
+    game_new(&g, 2);
+    game_new(&seen, 2);
+    Input ins[MAX_PILOTS] = { { 0 }, { 0 } };
+    int got = 0;
+    for (int f = 0; f < 240; f++) {
+        Input mine = { .throttle = 1, .fire = true, .bomb = f == 200 };
+        net_poll(guest);
+        net_send(guest, &mine, sizeof mine, false);
+        usleep(500);
+        net_poll(host);
+        net_recv_input(host, &ins[1]);
+        game_update(&g, ins, DT);
+        net_send_state(host, &g);
+        usleep(500);
+        net_poll(guest);
+        got += net_recv_state(guest, &seen);
+    }
+    for (int i = 0; i < 20; i++) { net_poll(host); net_poll(guest); net_recv_state(guest, &seen); usleep(1000); }
+    CHECK(got > 200, "the guest should get the state nearly every frame (got %d of 240)", got);
+    CHECK(g.pilots[1].plane.speed > 100 && g.pilots[1].ammo < AMMO_MAX, "the guest's controls should fly the second plane on the host");
+    CHECK(g.pilots[0].plane.speed == 0, "the host's own plane should not have moved");
+    CHECK(memcmp((char *)&g + GAME_SNAP_BEGIN, (char *)&seen + GAME_SNAP_BEGIN, GAME_SNAP_SIZE - sizeof(unsigned) * 2 - sizeof(float)) == 0
+          && seen.time == g.time, "the guest's copy of the game should match the host's");
+    CHECK(seen.sfx & SFX_GUN, "sounds should reach the guest");
+
+    net_close(guest);
+    for (int i = 0; i < 100 && !net_dropped(host); i++) { net_poll(host); usleep(2000); }
+    CHECK(net_dropped(host), "the host should notice the guest leaving");
+    net_close(host);
+
+    /* a guest with nobody to join gives up rather than hanging */
+    guest = net_guest();
+    net_join(guest, "127.0.0.1");
+    for (int i = 0; i < 400 && !net_failed(guest); i++) { net_poll(guest); usleep(10000); }
+    CHECK(net_failed(guest) && !net_ready(guest), "joining with no host should fail cleanly");
+    net_close(guest);
+}
+
 int selftest(void) {
+    TestNetwork();
     TestTwoPilots();
     TestFlying();
     TestLanding();
@@ -241,6 +300,6 @@ int selftest(void) {
     TestAutopilot();
     TestEnemiesStayAirborne();
     if (fails) { printf("selftest: %d FAILED\n", fails); return 1; }
-    printf("selftest OK: flight, landing, weapons, rounds, autopilot, enemy patrols\n");
+    printf("selftest OK: flight, landing, weapons, rounds, autopilot, enemy patrols, two pilots, network\n");
     return 0;
 }

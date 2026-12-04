@@ -24,9 +24,33 @@ static void DrawBars(Camera2D cam) {
 
 static Game game;
 
-enum { SCR_MENU, SCR_PLAY };
+enum { SCR_MENU, SCR_HOST, SCR_JOIN, SCR_PLAY };
 static int screen = SCR_MENU;
 static bool paused;
+
+/* A game is flown alone, or by two over the network: the host runs it and flies the first plane,
+   the guest sends its controls across and is shown what the host says happened. */
+enum { SOLO, HOST, GUEST };
+static int role = SOLO;
+static Net *net;
+static Input remote;                    /* the guest's controls, as last heard by the host */
+static const char *notice = "";         /* why the last network game ended, shown on the menu */
+static char typed[16];                  /* an address typed on the join screen */
+static int joinSel;
+
+static void Hangup(void) {
+    net_close(net);
+    net = NULL;
+    role = SOLO;
+}
+
+static void ToMenu(const char *why) {
+    Hangup();
+    game_new(&game, 1);
+    screen = SCR_MENU;
+    paused = false;
+    notice = why;
+}
 
 /* The best score, kept in a small file: on a Mac in the user's Application Support folder (an
    app bundle must not be written into), elsewhere beside the program. */
@@ -47,8 +71,8 @@ static void LoadBest(void) {
     if (fscanf(f, "%d", &best) != 1) best = 0;
     fclose(f);
 }
-static void NoteScore(void) {
-    if (game.score <= best) return;
+static void NoteScore(void) {            /* only games flown alone count */
+    if (game.numPilots != 1 || game.score <= best) return;
     best = game.score;
     FILE *f = fopen(BestPath(), "w");
     if (!f) return;
@@ -70,9 +94,9 @@ static Input ReadInput(void) {
 
 /* --shot flies a simple script so the picture has something in it: take off, hold a low
    height over the ground, and shoot and bomb along the way */
-static Input DemoInput(int frame) {
+static Input DemoInput(int frame, int me) {
     Input in = { 0 };
-    const Plane *p = &game.pilots[0].plane;
+    const Plane *p = &game.pilots[me].plane;
     in.throttle = 1;
     if (p->grounded) { in.pitch = 1; return in; }
     float want = world_height(&game.world, p->x + 150) + 170;
@@ -85,8 +109,18 @@ static Input DemoInput(int frame) {
 
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--selftest") == 0) return selftest();
-    int shotFrames = argc > 3 ? atoi(argv[3]) : 300;
-    const char *shot = argc > 2 && strcmp(argv[1], "--shot") == 0 ? argv[2] : NULL;   /* save a picture and quit */
+    /* --shot name.png [frames] saves a picture and quits; --host and --join <address> go straight
+       to a two-player game without the menu */
+    int shotFrames = 300;
+    const char *shot = NULL, *joinTo = NULL;
+    bool hostNow = false;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--shot") == 0 && i + 1 < argc) {
+            shot = argv[++i];
+            if (i + 1 < argc && atoi(argv[i + 1]) > 0) shotFrames = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--host") == 0) hostNow = true;
+        else if (strcmp(argv[i], "--join") == 0 && i + 1 < argc) joinTo = argv[++i];
+    }
     bool iconMode = argc > 2 && strcmp(argv[1], "--icon") == 0;    /* draw the app icon and quit */
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | (iconMode ? FLAG_WINDOW_HIDDEN : 0));
     InitWindow(SCREEN_W, SCREEN_H, "Canvas Wings");
@@ -98,7 +132,13 @@ int main(int argc, char **argv) {
     if (!shot) sound_init();
     LoadBest();
     game_new(&game, 1);
-    if (shot && shotFrames > 5) screen = SCR_PLAY;      /* five frames or fewer pictures the menu */
+    if (hostNow) { net = net_host(); screen = SCR_HOST; }
+    else if (joinTo) {
+        net = net_guest();
+        screen = SCR_JOIN;
+        snprintf(typed, sizeof typed, "%s", joinTo);
+        if (net) net_join(net, typed);
+    } else if (shot && shotFrames > 5) screen = SCR_PLAY;       /* five frames or fewer pictures the menu */
     int frame = 0;
     bool quit = false;
     while (!WindowShouldClose() && !quit) {
@@ -106,28 +146,77 @@ int main(int argc, char **argv) {
         if (dt > 0.05f) dt = 0.05f;
 
         if (IsKeyPressed(KEY_S)) sound_toggle();
-        if (screen == SCR_MENU) {
-            /* the menu sits over a slow pan along the landscape */
+        char found[4][16];
+        int numFound = 0;
+        const char *status = "";
+        if (net) net_poll(net);
+
+        if (screen != SCR_PLAY) {       /* menu and lobby sit over a slow pan along the landscape */
             game.time += dt;
             game.camX = (WORLD_W - SCREEN_W) * (0.5f - 0.5f * cosf(game.time * 0.05f));
             game.camY = 0;
-            if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) { game_new(&game, 1); screen = SCR_PLAY; paused = false; }
-            if (IsKeyPressed(KEY_ESCAPE)) quit = true;
+        }
+        if (screen == SCR_MENU) {
+            if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) { game_new(&game, 1); screen = SCR_PLAY; notice = ""; }
+            else if (IsKeyPressed(KEY_TWO)) { net = net_host(); screen = SCR_HOST; notice = ""; }
+            else if (IsKeyPressed(KEY_THREE)) { net = net_guest(); screen = SCR_JOIN; notice = ""; typed[0] = 0; joinSel = 0; }
+            else if (IsKeyPressed(KEY_ESCAPE)) quit = true;
+        } else if (screen == SCR_HOST) {
+            if (IsKeyPressed(KEY_ESCAPE)) ToMenu("");
+            else if (net && net_ready(net)) {                   /* someone has joined: off we go */
+                role = HOST;
+                remote = (Input){ 0 };
+                game_new(&game, 2);
+                screen = SCR_PLAY;
+            }
+        } else if (screen == SCR_JOIN) {
+            numFound = net ? net_found(net, found, 4) : 0;
+            if (joinSel >= numFound) joinSel = numFound ? numFound - 1 : 0;
+            if (IsKeyPressed(KEY_DOWN) && joinSel < numFound - 1) joinSel++;
+            if (IsKeyPressed(KEY_UP) && joinSel > 0) joinSel--;
+            for (int c; (c = GetCharPressed()) != 0;)           /* an address is digits and dots */
+                if (((c >= '0' && c <= '9') || c == '.') && strlen(typed) < 15) { int n = (int)strlen(typed); typed[n] = (char)c; typed[n + 1] = 0; }
+            if (IsKeyPressed(KEY_BACKSPACE) && typed[0]) typed[strlen(typed) - 1] = 0;
+            if (IsKeyPressed(KEY_ESCAPE)) ToMenu("");
+            else if (net && net_ready(net)) {
+                role = GUEST;
+                game_new(&game, 2);
+                screen = SCR_PLAY;
+            } else if (net && IsKeyPressed(KEY_ENTER) && !net_joining(net)) {
+                const char *ip = typed[0] ? typed : numFound ? found[joinSel] : NULL;
+                if (ip) net_join(net, ip);
+            }
+            if (net) status = net_joining(net) ? "connecting..." : net_failed(net) ? "no answer" : "";
+        } else if (role == GUEST) {
+            /* the host flies the game; send the controls over and show what comes back */
+            Input in = shot ? DemoInput(frame, 1) : ReadInput();
+            net_send(net, &in, sizeof in, false);
+            net_recv_state(net, &game);
+            game_camera(&game, 1, dt);
+            if (net_dropped(net)) ToMenu("The host has left the game.");
+            else if (IsKeyPressed(KEY_ESCAPE)) ToMenu("");
         } else {
-            if (IsKeyPressed(KEY_P) && game.state != ST_OVER) paused = !paused;
-            if (IsKeyPressed(KEY_ESCAPE)) { NoteScore(); game_new(&game, 1); screen = SCR_MENU; }
+            if (net && net_dropped(net)) {                      /* the guest has gone: carry on alone */
+                Hangup();
+                game_drop_pilot(&game, 1);
+            }
+            bool alone = game.numPilots == 1;
+            if (IsKeyPressed(KEY_P) && alone && game.state != ST_OVER) paused = !paused;
+            if (IsKeyPressed(KEY_ESCAPE)) { NoteScore(); ToMenu(""); }
             else if (game.state == ST_OVER) {
                 NoteScore();
-                if (IsKeyPressed(KEY_ENTER)) game_new(&game, 1);
+                if (IsKeyPressed(KEY_ENTER)) { game_new(&game, net ? 2 : 1); if (!net) role = SOLO; }
             } else if (!paused) {
-                Input in = ReadInput();
-                if (shot) { dt = 1 / 60.0f; in = DemoInput(frame); }
-                Input ins[MAX_PILOTS] = { in };
+                Input ins[MAX_PILOTS] = { ReadInput(), { 0 } };
+                if (shot) { dt = 1 / 60.0f; ins[0] = DemoInput(frame, 0); }
+                if (net) { net_recv_input(net, &remote); ins[1] = remote; }
                 game_update(&game, ins, dt);
                 game_camera(&game, 0, dt);
             }
+            if (net) net_send_state(net, &game);                /* every frame, so the guest sees a game over too */
         }
-        sound_frame(&game, 0, screen == SCR_PLAY && !paused && game.state != ST_OVER);
+        int me = role == GUEST ? 1 : 0;
+        sound_frame(&game, me, screen == SCR_PLAY && !paused && game.state != ST_OVER);
         game.sfx = 0;
 
         Camera2D cam = FitCamera();
@@ -135,10 +224,14 @@ int main(int argc, char **argv) {
         ClearBackground(BLACK);
         BeginMode2D(cam);
         render_world(&game);
-        if (screen == SCR_MENU) render_menu(best);
+        if (screen == SCR_MENU) render_menu(best, notice);
+        else if (screen == SCR_HOST) render_host(net_local_ip(), net == NULL);
+        else if (screen == SCR_JOIN) render_join(found, numFound, joinSel, typed, status);
         else {
-            render_hud(&game, 0, best);
-            if (game.state == ST_OVER) render_overlay("GAME OVER", TextFormat("score %d    Enter to fly again, Esc for the menu", game.score));
+            render_hud(&game, me, best);
+            if (game.state == ST_OVER)
+                render_overlay("GAME OVER", role == GUEST ? TextFormat("score %d    waiting for the host to start again, Esc to leave", game.score)
+                                                          : TextFormat("score %d    Enter to fly again, Esc for the menu", game.score));
             else if (paused) render_overlay("PAUSED", "P to carry on, Esc for the menu");
         }
         if (!sound_on()) DrawText("SOUND OFF", SCREEN_W - 96, 14, 10, RAYWHITE);
@@ -148,6 +241,7 @@ int main(int argc, char **argv) {
         if (shot && ++frame == shotFrames) { TakeScreenshot(shot); break; }
     }
     if (!shot) NoteScore();             /* the scripted demo's score is not a real one */
+    net_close(net);
     sound_close();
     CloseWindow();
     return 0;

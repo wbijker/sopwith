@@ -57,20 +57,36 @@ Things to know:
 
 You have three lives, and your plane can take three bullet hits before it goes down.
 
-## Not included
+## Two players
 
-Network multiplayer. The game is single player against computer-flown planes.
+Two players on the same local network can fly together against the enemy. One chooses
+**Host a game** and waits; the other chooses **Join a game**, picks the host from the list (or
+types the address the host's screen shows) and presses Enter. `./wings --host` and
+`./wings --join <address>` do the same without the menu.
+
+- Both fly from the same airstrip. The guest's plane has orange trim and the mini-map shows your
+  wingman as a steady dot.
+- Each pilot has their own fuel, ammunition, bombs, armour and three lives. The score is shared,
+  and the game ends when both are out. Your guns cannot hurt your wingman; your bombs can.
+- If the guest leaves, the host carries on alone. If the host leaves, the game ends for the guest.
+- There is no pause in a two-player game, and it does not count towards the best score.
+
+The host runs the game and sends the state of play to the guest over TCP port 47800; hosts
+announce themselves on UDP port 47801. macOS may ask each player to allow local network access
+or incoming connections the first time. Both players need the same build, and it is meant for a
+local network, not the internet. macOS and Linux only.
 
 ## Code
 
 | File | What is in it |
 | --- | --- |
-| `src/main.c` | Window, input, menu, pause, best score |
+| `src/main.c` | Window, input, menu, host and join screens, pause, best score |
 | `src/game.c` | Rules: player, shots, bombs, targets, rounds, autopilot |
 | `src/plane.c` | The flight model shared by the player and the enemy |
 | `src/enemy.c` | Enemy pilots |
 | `src/world.c` | The landscape and where the targets stand |
 | `src/render.c` | All drawing: world, planes, effects, HUD, mini-map, menu |
+| `src/net.c` | Two-player networking: sockets, finding hosts, sending the state of play |
 | `src/sound.c` | Sounds, synthesised at start-up (no audio files) |
 | `src/selftest.c` | Headless tests of the rules |
 

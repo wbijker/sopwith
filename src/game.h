@@ -3,6 +3,7 @@
 
 #include "raylib.h"
 #include <stdbool.h>
+#include <stddef.h>
 
 /* Everything is laid out for a 1280x720 picture and scaled to fit the window. */
 #define SCREEN_W 1280
@@ -146,10 +147,34 @@ void enemies_setup(Game *g);
 void enemies_update(Game *g, float dt);
 void enemy_kill(Game *g, Plane *e, bool byPlayer);
 
+/* ---------- two players over the local network (net.c) ---------- */
+#define GAME_SNAP_BEGIN offsetof(Game, pilots)
+#define GAME_SNAP_SIZE  ((int)(offsetof(Game, camX) - offsetof(Game, pilots)))
+
+typedef struct Net Net;
+Net  *net_host(void);                                   /* open a game for someone to join; NULL if the port is taken */
+Net  *net_guest(void);                                  /* start listening for hosts */
+int   net_found(Net *n, char ips[][16], int max);
+bool  net_join(Net *n, const char *ip);
+void  net_poll(Net *n);
+bool  net_ready(const Net *n);                          /* connected and talking */
+bool  net_failed(const Net *n);
+bool  net_joining(const Net *n);
+bool  net_dropped(const Net *n);                        /* was connected, now is not */
+void  net_send(Net *n, const void *data, int size, bool fresh);
+bool  net_recv(Net *n, void *data, int size);
+void  net_recv_input(Net *n, Input *in);
+void  net_send_state(Net *n, const Game *g);
+bool  net_recv_state(Net *n, Game *g);
+void  net_close(Net *n);
+const char *net_local_ip(void);
+
 /* ---------- drawing ---------- */
 void render_world(const Game *g);
 void render_hud(const Game *g, int me, int highScore);
-void render_menu(int best);
+void render_menu(int best, const char *notice);
+void render_host(const char *ip, bool failed);
+void render_join(char ips[][16], int count, int sel, const char *typed, const char *status);
 void render_icon(const char *path);
 void render_overlay(const char *title, const char *hint);
 

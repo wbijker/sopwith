@@ -354,12 +354,23 @@ void render_overlay(const char *title, const char *hint) {
     TextCentred(hint, 310, 20, C_INK);
 }
 
-void render_menu(int best) {
+static void Choice(int x, int key, const char *name, const char *note) {
+    DrawRectangle(x, 226, 210, 78, (Color){ 30, 32, 42, 215 });
+    DrawRectangleLines(x, 226, 210, 78, (Color){ 70, 72, 86, 255 });
+    DrawText(TextFormat("%d", key), x + 14, 238, 30, (Color){ 250, 214, 150, 255 });
+    DrawText(name, x + 44, 240, 20, C_INK);
+    DrawText(note, x + 14, 280, 10, C_INK);
+}
+
+void render_menu(int best, const char *notice) {
     DrawRectangle(0, 0, SCREEN_W, SCREEN_H, (Color){ 16, 16, 28, 120 });
     TextCentred("CANVAS WINGS", 70, 90, C_INK);
     TextCentred("bomb the enemy's works, mind your fuel, get home in one piece", 168, 20, (Color){ 250, 214, 150, 255 });
-    TextCentred("Enter to fly", 250, 40, C_INK);
-    TextCentred(TextFormat("BEST %06d", best), 310, 20, (Color){ 250, 214, 150, 255 });
+    Choice(SCREEN_W / 2 - 330, 1, "FLY ALONE", TextFormat("best %06d", best));
+    Choice(SCREEN_W / 2 - 105, 2, "HOST A GAME", "open a game for a second pilot");
+    Choice(SCREEN_W / 2 + 120, 3, "JOIN A GAME", "fly with someone who is hosting");
+    if (notice[0]) TextCentred(notice, 328, 20, C_WARN);
+    else TextCentred("press 1, 2 or 3", 328, 20, C_INK);
 
     static const char *keys[][2] = {
         { ",  or  Left", "nose up (rotate counter-clockwise)" }, { "/  or  Right", "nose down (rotate clockwise)" },
@@ -415,4 +426,43 @@ void render_icon(const char *path) {
     ExportImage(img, path);
     UnloadImage(img);
     UnloadRenderTexture(rt);
+}
+
+/* ---------- setting up a two-player game ---------- */
+static void Panel(const char *title) {
+    DrawRectangle(0, 0, SCREEN_W, SCREEN_H, (Color){ 16, 16, 28, 150 });
+    DrawRectangle(SCREEN_W / 2 - 330, 150, 660, 360, (Color){ 30, 32, 42, 235 });
+    DrawRectangleLines(SCREEN_W / 2 - 330, 150, 660, 360, (Color){ 70, 72, 86, 255 });
+    TextCentred(title, 172, 40, C_INK);
+}
+
+void render_host(const char *ip, bool failed) {
+    Panel("HOST A GAME");
+    if (failed) {
+        TextCentred("Could not open the game's network port.", 270, 20, C_WARN);
+        TextCentred("Is another copy of the game already hosting on this machine?", 304, 20, C_INK);
+    } else {
+        TextCentred(TextFormat("Waiting for the other pilot%.*s", (int)(GetTime() * 2) % 4, "..."), 250, 20, C_INK);
+        TextCentred("They choose JOIN A GAME on the same network and should see this machine listed.", 300, 10, C_INK);
+        TextCentred("If they do not, they can type this address:", 340, 10, C_INK);
+        TextCentred(ip, 362, 40, (Color){ 250, 214, 150, 255 });
+    }
+    TextCentred("Esc to go back", 470, 20, C_DIM);
+}
+
+void render_join(char ips[][16], int count, int sel, const char *typed, const char *status) {
+    Panel("JOIN A GAME");
+    int x = SCREEN_W / 2 - 290;
+    DrawText("GAMES ON THIS NETWORK", x, 236, 10, C_DIM);
+    if (count == 0) DrawText(TextFormat("looking%.*s", (int)(GetTime() * 2) % 4, "..."), x, 258, 20, C_INK);
+    for (int i = 0; i < count; i++) {
+        bool on = i == sel && !typed[0];
+        if (on) DrawRectangle(x - 8, 254 + i * 30, 300, 28, C_TRIM_1);
+        DrawText(ips[i], x, 258 + i * 30, 20, C_INK);
+    }
+    DrawText("OR TYPE THE HOST'S ADDRESS", x, 384, 10, C_DIM);
+    DrawRectangle(x - 8, 402, 300, 32, C_PANEL_2);
+    DrawText(TextFormat("%s%s", typed, fmodf((float)GetTime(), 1.0f) < 0.5f ? "_" : ""), x, 408, 20, (Color){ 250, 214, 150, 255 });
+    if (status[0]) DrawText(status, x + 320, 408, 20, C_WARN);
+    TextCentred(count > 1 ? "Up and Down to choose, Enter to join, Esc to go back" : "Enter to join, Esc to go back", 470, 20, C_DIM);
 }
