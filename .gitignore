@@ -5,3 +5,5 @@ wings
 .DS_Store
 highscore.dat
 !docs/*.png
+!assets/*.png
+dist/

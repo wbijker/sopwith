@@ -28,9 +28,19 @@ enum { SCR_MENU, SCR_PLAY };
 static int screen = SCR_MENU;
 static bool paused;
 
-/* The best score, kept in a small file beside the program. */
+/* The best score, kept in a small file: on a Mac in the user's Application Support folder (an
+   app bundle must not be written into), elsewhere beside the program. */
 static int best;
-static const char *BestPath(void) { return TextFormat("%shighscore.dat", GetApplicationDirectory()); }
+static const char *BestPath(void) {
+#ifdef __APPLE__
+    const char *home = getenv("HOME");
+    if (home) {
+        const char *dir = TextFormat("%s/Library/Application Support/Canvas Wings", home);
+        if (DirectoryExists(dir) || MakeDirectory(dir) == 0) return TextFormat("%s/highscore.dat", dir);
+    }
+#endif
+    return TextFormat("%shighscore.dat", GetApplicationDirectory());
+}
 static void LoadBest(void) {
     FILE *f = fopen(BestPath(), "r");
     if (!f) return;
@@ -77,12 +87,14 @@ int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--selftest") == 0) return selftest();
     int shotFrames = argc > 3 ? atoi(argv[3]) : 300;
     const char *shot = argc > 2 && strcmp(argv[1], "--shot") == 0 ? argv[2] : NULL;   /* save a picture and quit */
-    SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
+    bool iconMode = argc > 2 && strcmp(argv[1], "--icon") == 0;    /* draw the app icon and quit */
+    SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | (iconMode ? FLAG_WINDOW_HIDDEN : 0));
     InitWindow(SCREEN_W, SCREEN_H, "Canvas Wings");
     SetExitKey(KEY_NULL);
     SetTargetFPS(60);
     rlDisableBackfaceCulling();         /* shapes get mirrored when a plane flips over */
 
+    if (iconMode) { render_icon(argv[2]); CloseWindow(); return 0; }
     if (!shot) sound_init();
     LoadBest();
     game_new(&game);
@@ -133,7 +145,7 @@ int main(int argc, char **argv) {
         EndDrawing();
         if (shot && ++frame == shotFrames) { TakeScreenshot(shot); break; }
     }
-    NoteScore();
+    if (!shot) NoteScore();             /* the scripted demo's score is not a real one */
     sound_close();
     CloseWindow();
     return 0;

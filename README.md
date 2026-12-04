@@ -12,9 +12,15 @@ their planes, and get home before the fuel runs out.
 ```
 make run     # first build fetches and compiles raylib 5.5 into vendor/
 make test    # headless rules test (./wings --selftest)
+
+make build macos:silicon   # dist/macos-silicon/Canvas Wings.app (Apple Silicon, macOS 11+)
+make build macos:intel     # dist/macos-intel/Canvas Wings.app (Intel, macOS 10.13+)
+make build                 # both
 ```
 
 Needs a C compiler, `make` and `git`. Tested on macOS; the Makefile also has Linux link flags.
+The app bundles link raylib statically and are ad-hoc signed. There are no Windows or Linux
+release builds.
 
 ## Playing
 
@@ -58,7 +64,7 @@ Network multiplayer. The game is single player against computer-flown planes.
 
 | File | What is in it |
 | --- | --- |
-| `src/main.c` | Window, input, menu, pause, best scores |
+| `src/main.c` | Window, input, menu, pause, best score |
 | `src/game.c` | Rules: player, shots, bombs, targets, rounds, autopilot |
 | `src/plane.c` | The flight model shared by the player and the enemy |
 | `src/enemy.c` | Enemy pilots |

@@ -136,6 +136,7 @@ void enemy_kill(Game *g, Plane *e, bool byPlayer);
 void render_world(const Game *g);
 void render_hud(const Game *g, int highScore);
 void render_menu(int best);
+void render_icon(const char *path);
 void render_overlay(const char *title, const char *hint);
 
 /* ---------- sound ---------- */

@@ -363,3 +363,43 @@ void render_menu(int best) {
     }
     TextCentred("Stop on your own runway with the throttle closed to refuel, rearm and repair.", 552, 10, C_INK);
 }
+
+/* ---------- app icon: ./wings --icon out.png draws a 1024x1024 PNG ---------- */
+void render_icon(const char *path) {
+    const int N = 1024;
+    RenderTexture2D rt = LoadRenderTexture(N, N);
+    Rectangle tile = { 100, 100, 824, 824 };               /* macOS icon grid: 824px tile on a 1024 canvas */
+    BeginTextureMode(rt);
+    ClearBackground(BLANK);
+    DrawRectangleRounded(tile, 0.45f, 32, C_SOIL);
+    BeginScissorMode(0, 0, N, 760);
+    DrawRectangleRounded(tile, 0.45f, 32, C_GRASS);
+    EndScissorMode();
+    BeginScissorMode(0, 0, N, 720);
+    DrawRectangleRounded(tile, 0.45f, 32, C_SKY_LOW);
+    EndScissorMode();
+    BeginScissorMode(0, 0, N, 430);
+    DrawRectangleRounded(tile, 0.45f, 32, (Color){ 104, 98, 140, 255 });
+    EndScissorMode();
+    BeginScissorMode(0, 0, N, 720);
+    DrawCircle(690, 700, 190, (Color){ 255, 214, 160, 90 });
+    DrawCircle(690, 700, 130, C_SUN);
+    EndScissorMode();
+    /* the plane, climbing across the sun */
+    Plane p = { 0 };
+    p.y = VIEW_H;
+    p.angle = 0.3f;
+    p.propPhase = 1.2f;
+    camX = camY = 0;
+    rlPushMatrix();
+    rlTranslatef(520, 480, 0);
+    rlScalef(12, 12, 1);
+    DrawBiplane(&p, (Color){ 232, 220, 190, 255 }, (Color){ 244, 238, 220, 255 }, (Color){ 46, 122, 130, 255 });
+    rlPopMatrix();
+    EndTextureMode();
+    Image img = LoadImageFromTexture(rt.texture);
+    ImageFlipVertical(&img);
+    ExportImage(img, path);
+    UnloadImage(img);
+    UnloadRenderTexture(rt);
+}
