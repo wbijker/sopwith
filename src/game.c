@@ -33,14 +33,14 @@ void game_explode(Game *g, float x, float y, float size) {
     g->sfx |= SFX_BOOM;
 }
 
-static void SpawnBullet(Game *g, float x, float y, float vx, float vy, float life, bool hostile) {
+static void SpawnBullet(Game *g, float x, float y, float vx, float vy, bool hostile) {
     for (int i = 0; i < MAX_BULLETS; i++)
-        if (!g->bullets[i].live) { g->bullets[i] = (Bullet){ x, y, vx, vy, life, true, hostile }; return; }
+        if (!g->bullets[i].live) { g->bullets[i] = (Bullet){ x, y, vx, vy, true, hostile }; return; }
 }
 
 void game_fire_gun(Game *g, const Plane *p, bool hostile) {
     float c = cosf(p->angle), s = sinf(p->angle);
-    SpawnBullet(g, p->x + c * 26, p->y + s * 26, c * (BULLET_V + p->speed), s * (BULLET_V + p->speed), 0.8f, hostile);
+    SpawnBullet(g, p->x + c * 26, p->y + s * 26, c * (BULLET_V + p->speed), s * (BULLET_V + p->speed), hostile);
     g->sfx |= SFX_GUN;
 }
 
@@ -144,7 +144,7 @@ static void TankGun(Game *g, Target *t, float dt) {
     }
     t->aim += clampf(angdiff(want, t->aim), -1.6f * dt, 1.6f * dt);
     if (inRange && t->cd <= 0 && fabsf(angdiff(want, t->aim)) < 0.08f) {
-        SpawnBullet(g, gx + cosf(t->aim) * 22, gy + sinf(t->aim) * 22, cosf(t->aim) * shellV, sinf(t->aim) * shellV, 1.7f, true);
+        SpawnBullet(g, gx + cosf(t->aim) * 22, gy + sinf(t->aim) * 22, cosf(t->aim) * shellV, sinf(t->aim) * shellV, true);
         Emit(g, P_SMOKE, gx + cosf(t->aim) * 24, gy + sinf(t->aim) * 24, 0, 10, 0.5f, 5);
         t->cd = fmaxf(0.9f, 1.5f - 0.1f * (g->round - 1));
         g->sfx |= SFX_SHELL;
@@ -171,8 +171,8 @@ static void UpdateBullets(Game *g, float dt) {
         if (!b->live) continue;
         b->x += b->vx * dt;
         b->y += b->vy * dt;
-        b->life -= dt;
-        if (b->life <= 0 || b->x < 0 || b->x > WORLD_W) { b->live = false; continue; }
+        /* a shot never runs out of puff: it goes on until it hits something or leaves the world */
+        if (b->x < 0 || b->x > WORLD_W || b->y > CEILING + 120) { b->live = false; continue; }
         if (b->y < world_height(&g->world, b->x)) {
             Emit(g, P_SMOKE, b->x, b->y + 2, 0, 20, 0.35f, 3);
             b->live = false;

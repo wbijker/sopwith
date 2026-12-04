@@ -73,7 +73,7 @@ typedef struct {
 } Input;
 
 /* ---------- shots and effects ---------- */
-#define MAX_BULLETS 96
+#define MAX_BULLETS 256                 /* shots fly until they hit something or leave the world */
 #define MAX_BOMBS   8
 #define MAX_PARTS   600
 #define AMMO_MAX    240
@@ -81,7 +81,7 @@ typedef struct {
 #define FUEL_MAX    100.0f
 #define MAX_ENEMIES 5
 
-typedef struct { float x, y, vx, vy, life; bool live, hostile; } Bullet;
+typedef struct { float x, y, vx, vy; bool live, hostile; } Bullet;
 typedef struct { float x, y, vx, vy; bool live; } Bomb;
 enum { P_FIRE, P_SMOKE, P_DEBRIS, P_SPARK };
 typedef struct { float x, y, vx, vy, life, span, size; int kind; } Particle;

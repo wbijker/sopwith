@@ -173,6 +173,18 @@ static void TestWeapons(void) {
     Run((Input){ .fire = true }, 0.5f);
     CHECK(!depot->alive && g.ammo < AMMO_MAX, "gunfire should destroy the fuel depot");
 
+    /* a shot that hits nothing keeps going until it leaves the world */
+    p = Airborne(4000, 800, 0, 200);
+    game_update(&g, (Input){ .fire = true }, DT);
+    int shot = -1;
+    for (int i = 0; i < MAX_BULLETS; i++) if (g.bullets[i].live) shot = i;
+    p->angle = PI;                                                  /* fly the other way, out of its path */
+    p->flipped = true;
+    Run((Input){ 0 }, 5);
+    CHECK(shot >= 0 && g.bullets[shot].live && g.bullets[shot].x > 7500, "a bullet should still be flying after 5 seconds");
+    Run((Input){ 0 }, 3);
+    CHECK(shot >= 0 && !g.bullets[shot].live, "a bullet should stop once it is out of bounds");
+
     /* clearing every target ends the round and starts a harder one on the same ground */
     game_new(&g);
     for (int i = 0; i < g.world.numTargets; i++) g.targets[i].alive = false;
