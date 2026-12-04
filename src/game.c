@@ -2,7 +2,48 @@
 #include <math.h>
 #include <string.h>
 
-/* Put the player's plane back on the runway, engine idling, facing the enemy. */
+#define BULLET_V   640.0f
+#define BOMB_G     320.0f
+#define BLAST_R    38.0f                /* how far to the side of a target a bomb can land and still wreck it */
+
+/* ---------- small helpers ---------- */
+static float Rnd(Game *g) {             /* 0..1; the game keeps its own generator so runs can be repeated */
+    g->rng = g->rng * 1664525u + 1013904223u;
+    return ((g->rng >> 8) & 0xFFFF) / 65535.0f;
+}
+static float Rnd2(Game *g) { return Rnd(g) * 2 - 1; }
+
+static void Emit(Game *g, int kind, float x, float y, float vx, float vy, float life, float size) {
+    g->parts[g->nextPart] = (Particle){ x, y, vx, vy, life, life, size, kind };
+    g->nextPart = (g->nextPart + 1) % MAX_PARTS;
+}
+
+void game_explode(Game *g, float x, float y, float size) {
+    for (int i = 0; i < (int)(16 * size); i++) {
+        float a = Rnd(g) * 2 * PI, v = (30 + Rnd(g) * 110) * size;
+        Emit(g, P_FIRE, x + Rnd2(g) * 8, y + Rnd2(g) * 8, cosf(a) * v, sinf(a) * v + 40, 0.3f + Rnd(g) * 0.5f, (7 + Rnd(g) * 8) * size);
+    }
+    for (int i = 0; i < (int)(8 * size); i++)
+        Emit(g, P_SMOKE, x + Rnd2(g) * 14, y + Rnd2(g) * 10, Rnd2(g) * 30, 20 + Rnd(g) * 50, 1.0f + Rnd(g) * 1.2f, (8 + Rnd(g) * 8) * size);
+    for (int i = 0; i < (int)(10 * size); i++)
+        Emit(g, P_DEBRIS, x, y, Rnd2(g) * 160, 60 + Rnd(g) * 200, 0.8f + Rnd(g) * 0.8f, 2 + Rnd(g) * 2);
+    if (g->shake < 0.25f * size) g->shake = 0.25f * size;
+    g->sfx |= SFX_BOOM;
+}
+
+static void SpawnBullet(Game *g, float x, float y, float vx, float vy, float life, bool hostile) {
+    for (int i = 0; i < MAX_BULLETS; i++)
+        if (!g->bullets[i].live) { g->bullets[i] = (Bullet){ x, y, vx, vy, life, true, hostile }; return; }
+}
+
+static void FireGun(Game *g, const Plane *p, bool hostile) {
+    float c = cosf(p->angle), s = sinf(p->angle);
+    SpawnBullet(g, p->x + c * 26, p->y + s * 26, c * (BULLET_V + p->speed), s * (BULLET_V + p->speed), 0.8f, hostile);
+    g->sfx |= SFX_GUN;
+}
+
+/* ---------- the player ---------- */
+/* Put the player's plane back on the runway, engine idling, facing the enemy, fully loaded. */
 static void ResetPlayer(Game *g) {
     Plane *p = &g->player;
     memset(p, 0, sizeof *p);
@@ -10,15 +51,151 @@ static void ResetPlayer(Game *g) {
     p->grounded = true;
     p->x = g->world.homeX - g->world.stripHalf + 60;
     p->y = g->world.homeY + WHEEL;
+    g->ammo = AMMO_MAX;
+    g->bombsLeft = BOMBS_MAX;
 }
 
-void game_new(Game *g, bool expert) {
-    memset(g, 0, sizeof *g);
-    world_init(&g->world);
-    g->expert = expert;
+static void KillPlayer(Game *g) {
+    game_explode(g, g->player.x, g->player.y, 1.3f);
     ResetPlayer(g);
-    g->camX = 0;
-    g->camY = 0;
+}
+
+/* ---------- targets ---------- */
+static void SetupTargets(Game *g) {
+    const World *w = &g->world;
+    for (int i = 0; i < w->numTargets; i++) {
+        Target *t = &g->targets[i];
+        memset(t, 0, sizeof *t);
+        t->kind = w->targetKind[i];
+        t->x0 = t->x = w->targetX[i];
+        t->y = world_height(w, t->x);
+        t->hp = targetHp[t->kind];
+        t->alive = true;
+        t->aim = PI * 0.75f;
+    }
+    g->targetsLeft = w->numTargets;
+}
+
+static bool InTarget(const Target *t, float x, float y, float pad) {
+    return t->alive && fabsf(x - t->x) < targetW[t->kind] * 0.5f + pad && y > t->y - pad && y < t->y + targetH[t->kind] + pad;
+}
+
+static void DamageTarget(Game *g, Target *t, int dmg) {
+    t->hp -= dmg;
+    t->flash = 0.12f;
+    if (t->hp > 0) { g->sfx |= SFX_HIT; return; }
+    t->alive = false;
+    g->targetsLeft--;
+    g->score += targetScore[t->kind];
+    game_explode(g, t->x, t->y + targetH[t->kind] * 0.5f, t->kind == T_DEPOT ? 2.0f : t->kind == T_FACTORY ? 1.7f : 1.2f);
+}
+
+static void UpdateTargets(Game *g, float dt) {
+    for (int i = 0; i < g->world.numTargets; i++) {
+        Target *t = &g->targets[i];
+        if (t->flash > 0) t->flash -= dt;
+        if (!t->alive) continue;
+        if (t->kind == T_TANK) {        /* tanks patrol their pad */
+            t->x = t->x0 + 60 * sinf(g->time * 0.25f + i);
+            t->y = world_height(&g->world, t->x);
+        }
+    }
+}
+
+/* ---------- shots ---------- */
+static void UpdateBullets(Game *g, float dt) {
+    for (int i = 0; i < MAX_BULLETS; i++) {
+        Bullet *b = &g->bullets[i];
+        if (!b->live) continue;
+        b->x += b->vx * dt;
+        b->y += b->vy * dt;
+        b->life -= dt;
+        if (b->life <= 0 || b->x < 0 || b->x > WORLD_W) { b->live = false; continue; }
+        if (b->y < world_height(&g->world, b->x)) {
+            Emit(g, P_SMOKE, b->x, b->y + 2, 0, 20, 0.35f, 3);
+            b->live = false;
+            continue;
+        }
+        if (b->hostile) continue;
+        for (int k = 0; k < g->world.numTargets; k++)
+            if (InTarget(&g->targets[k], b->x, b->y, 2)) {
+                for (int n = 0; n < 3; n++) Emit(g, P_SPARK, b->x, b->y, Rnd2(g) * 90, 40 + Rnd(g) * 90, 0.3f, 2);
+                DamageTarget(g, &g->targets[k], 1);
+                b->live = false;
+                break;
+            }
+    }
+}
+
+static void Blast(Game *g, float x, float y) {
+    game_explode(g, x, y, 1.0f);
+    for (int k = 0; k < g->world.numTargets; k++) {
+        Target *t = &g->targets[k];
+        if (InTarget(t, x, y, BLAST_R)) DamageTarget(g, t, 10);
+    }
+    Plane *p = &g->player;
+    if (p->alive && hypotf(p->x - x, p->y - y) < BLAST_R + 6) KillPlayer(g);     /* too low, too slow */
+}
+
+static void UpdateBombs(Game *g, float dt) {
+    for (int i = 0; i < MAX_BOMBS; i++) {
+        Bomb *b = &g->bombs[i];
+        if (!b->live) continue;
+        b->vy -= BOMB_G * dt;
+        b->x += b->vx * dt;
+        b->y += b->vy * dt;
+        bool hit = b->y <= world_height(&g->world, b->x) || b->x < 0 || b->x > WORLD_W;
+        for (int k = 0; k < g->world.numTargets && !hit; k++) hit = InTarget(&g->targets[k], b->x, b->y, 3);
+        if (hit) { b->live = false; Blast(g, b->x, b->y); }
+    }
+}
+
+static void UpdateParticles(Game *g, float dt) {
+    for (int i = 0; i < MAX_PARTS; i++) {
+        Particle *p = &g->parts[i];
+        if (p->life <= 0) continue;
+        p->life -= dt;
+        p->x += p->vx * dt;
+        p->y += p->vy * dt;
+        if (p->kind == P_DEBRIS || p->kind == P_SPARK) p->vy -= 320 * dt;
+        else { p->vx *= 1 - 2 * dt; p->vy *= 1 - 2 * dt; if (p->kind == P_SMOKE) p->vy += 40 * dt; }
+    }
+}
+
+/* ---------- one step of the player ---------- */
+static void UpdatePlayer(Game *g, Input in, float dt) {
+    Plane *p = &g->player;
+    if (!p->alive) return;
+    PlaneCtl c = { in.pitch, in.throttle, in.flip };
+    int ev = plane_step(p, &g->world, c, true, dt);
+    if (ev == EV_CRASH) { KillPlayer(g); return; }
+    if (ev == EV_LAND) g->sfx |= SFX_LAND;
+
+    p->fireCd -= dt;
+    p->bombCd -= dt;
+    if (in.fire && p->fireCd <= 0 && g->ammo > 0) {
+        FireGun(g, p, false);
+        g->ammo--;
+        p->fireCd = 0.1f;
+    }
+    if (in.bomb && p->bombCd <= 0 && g->bombsLeft > 0 && !p->grounded) {
+        for (int i = 0; i < MAX_BOMBS; i++)
+            if (!g->bombs[i].live) {
+                float up = p->flipped ? -1 : 1;                 /* bombs leave from the belly */
+                g->bombs[i] = (Bomb){ p->x + sinf(p->angle) * 12 * up, p->y - cosf(p->angle) * 12 * up,
+                                      cosf(p->angle) * p->speed, sinf(p->angle) * p->speed, true };
+                g->bombsLeft--;
+                p->bombCd = 0.4f;
+                g->sfx |= SFX_DROP;
+                break;
+            }
+    }
+    for (int k = 0; k < g->world.numTargets; k++)               /* flying into a building */
+        if (InTarget(&g->targets[k], p->x, p->y, 8)) {
+            DamageTarget(g, &g->targets[k], 6);
+            KillPlayer(g);
+            return;
+        }
 }
 
 static void FollowCamera(Game *g, float dt) {
@@ -32,12 +209,22 @@ static void FollowCamera(Game *g, float dt) {
     g->camY = clampf(g->camY, 0, CEILING + 120 - VIEW_H);
 }
 
+void game_new(Game *g, bool expert) {
+    memset(g, 0, sizeof *g);
+    world_init(&g->world);
+    g->expert = expert;
+    g->rng = 2024;
+    ResetPlayer(g);
+    SetupTargets(g);
+}
+
 void game_update(Game *g, Input in, float dt) {
     g->time += dt;
-    Plane *p = &g->player;
-    if (p->alive) {
-        PlaneCtl c = { in.pitch, in.throttle, in.flip };
-        if (plane_step(p, &g->world, c, true, dt) == EV_CRASH) ResetPlayer(g);
-    }
+    if (g->shake > 0) g->shake -= dt;
+    UpdatePlayer(g, in, dt);
+    UpdateTargets(g, dt);
+    UpdateBullets(g, dt);
+    UpdateBombs(g, dt);
+    UpdateParticles(g, dt);
     FollowCamera(g, dt);
 }

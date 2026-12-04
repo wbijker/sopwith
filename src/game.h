@@ -17,9 +17,27 @@
 #define TERRAIN_STEP 8
 #define TERRAIN_N    (9600 / TERRAIN_STEP + 1)
 
+/* ---------- things to destroy ---------- */
+enum { T_HUT, T_DEPOT, T_FACTORY, T_TANK, T_KINDS };
+#define MAX_TARGETS 16
+extern const float targetW[T_KINDS], targetH[T_KINDS];
+extern const int   targetHp[T_KINDS], targetScore[T_KINDS];
+
+typedef struct {
+    int   kind;
+    float x0, x, y;                     /* x0 is where it was placed; tanks trundle about around it */
+    int   hp;
+    bool  alive;
+    float cd, flash;                    /* tank gun cooldown; white flash when hit */
+    float aim;                          /* tank gun elevation, radians */
+} Target;
+
 typedef struct {
     float h[TERRAIN_N];                 /* ground height every TERRAIN_STEP units */
     float homeX, homeY, stripHalf;      /* the home airstrip: centre, level, half its length */
+    int   numTargets;                   /* where the enemy's ground targets stand, the same every round */
+    float targetX[MAX_TARGETS];
+    int   targetKind[MAX_TARGETS];
 } World;
 
 void  world_init(World *w);
@@ -54,17 +72,42 @@ typedef struct {
     bool  fire;                         /* held */
 } Input;
 
+/* ---------- shots and effects ---------- */
+#define MAX_BULLETS 96
+#define MAX_BOMBS   8
+#define MAX_PARTS   600
+#define AMMO_MAX    240
+#define BOMBS_MAX   5
+
+typedef struct { float x, y, vx, vy, life; bool live, hostile; } Bullet;
+typedef struct { float x, y, vx, vy; bool live; } Bomb;
+enum { P_FIRE, P_SMOKE, P_DEBRIS, P_SPARK };
+typedef struct { float x, y, vx, vy, life, span, size; int kind; } Particle;
+
+/* Sounds the simulation asks for; the main loop plays them and clears the bits. */
+enum { SFX_GUN = 1, SFX_DROP = 2, SFX_BOOM = 4, SFX_HIT = 8, SFX_LAND = 16, SFX_CLEAR = 32, SFX_SHELL = 64 };
+
 /* ---------- the game ---------- */
 typedef struct {
     World world;
     Plane player;
     bool  expert;
+    Target   targets[MAX_TARGETS];
+    int      targetsLeft;
+    Bullet   bullets[MAX_BULLETS];
+    Bomb     bombs[MAX_BOMBS];
+    Particle parts[MAX_PARTS];
+    int      nextPart;
+    int      ammo, bombsLeft, score;
+    float    shake;                     /* screen shake after a blast, fading */
+    unsigned sfx, rng;
     float camX, camY;                   /* world position of the view's bottom-left corner */
     float time;
 } Game;
 
 void game_new(Game *g, bool expert);
 void game_update(Game *g, Input in, float dt);
+void game_explode(Game *g, float x, float y, float size);
 
 /* ---------- drawing ---------- */
 void render_world(const Game *g);

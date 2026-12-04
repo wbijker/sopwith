@@ -1,5 +1,6 @@
 #include "game.h"
 #include "rlgl.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,14 +36,18 @@ static Input ReadInput(void) {
     return in;
 }
 
-/* --shot flies a fixed little script so the picture has something in it */
+/* --shot flies a simple script so the picture has something in it: take off, hold a low
+   height over the ground, and shoot and bomb along the way */
 static Input DemoInput(int frame) {
     Input in = { 0 };
+    const Plane *p = &game.player;
     in.throttle = 1;
-    if (frame > 150 && frame < 175) in.pitch = 1;
-    if (frame > 330 && frame < 350) in.pitch = -1;
-    in.fire = frame > 380 && frame % 40 < 12;
-    in.bomb = frame > 380 && frame % 45 == 0;
+    if (p->grounded) { in.pitch = 1; return in; }
+    float want = world_height(&game.world, p->x + 150) + 170;
+    float des = atan2f(want - p->y, 220);
+    in.pitch = clampf(angdiff(des, p->angle) * 4, -1, 1);
+    in.fire = frame % 50 < 14;
+    in.bomb = frame % 70 == 0;
     return in;
 }
 

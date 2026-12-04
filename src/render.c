@@ -118,9 +118,113 @@ static void DrawBiplane(const Plane *p, Color body, Color wing, Color trim) {
     rlPopMatrix();
 }
 
+/* ---------- the enemy's buildings and tanks ---------- */
+#define C_ENEMY     (Color){ 150, 62, 60, 255 }
+#define C_STEEL     (Color){ 92, 96, 108, 255 }
+#define C_STEEL_DK  (Color){ 58, 60, 72, 255 }
+
+static void DrawTarget(const Target *t, float time) {
+    Vector2 b = S(t->x, t->y);          /* centre of the base */
+    float w = targetW[t->kind], h = targetH[t->kind];
+    if (!t->alive) {                    /* a scorched heap where it stood */
+        DrawEllipse((int)b.x, (int)b.y, w * 0.55f, 5, (Color){ 30, 28, 30, 255 });
+        DrawTriangle((Vector2){ b.x - w * 0.3f, b.y }, (Vector2){ b.x + w * 0.1f, b.y }, (Vector2){ b.x - w * 0.15f, b.y - 9 }, (Color){ 44, 40, 42, 255 });
+        DrawTriangle((Vector2){ b.x, b.y }, (Vector2){ b.x + w * 0.35f, b.y }, (Vector2){ b.x + w * 0.2f, b.y - 6 }, (Color){ 52, 46, 46, 255 });
+        return;
+    }
+    float x = b.x - w * 0.5f, y = b.y - h;
+    switch (t->kind) {
+    case T_HUT:                         /* barracks with a flag */
+        DrawRectangleRec((Rectangle){ x, y + 10, w, h - 10 }, (Color){ 138, 128, 112, 255 });
+        Quad((Vector2){ x - 4, y + 10 }, (Vector2){ x + w + 4, y + 10 }, (Vector2){ x + w - 6, y }, (Vector2){ x + 6, y }, C_STEEL_DK);
+        DrawRectangleRec((Rectangle){ x + 8, y + 16, 8, 12 }, (Color){ 60, 52, 48, 255 });
+        DrawRectangleRec((Rectangle){ x + 24, y + 15, 7, 6 }, (Color){ 250, 214, 130, 255 });
+        DrawRectangleRec((Rectangle){ x + 36, y + 15, 7, 6 }, (Color){ 250, 214, 130, 255 });
+        DrawLineEx((Vector2){ x + w - 4, y }, (Vector2){ x + w - 4, y - 18 }, 1.5f, C_STEEL_DK);
+        DrawRectangleRec((Rectangle){ x + w - 4, y - 18, 11 + sinf(time * 5 + t->x) * 1.5f, 7 }, C_ENEMY);
+        break;
+    case T_DEPOT:                       /* two fuel tanks side by side */
+        for (int i = 0; i < 2; i++) {
+            Rectangle r = { x + i * 27, y + 2, 24, h - 2 };
+            DrawRectangleRounded(r, 0.5f, 6, i ? (Color){ 176, 86, 60, 255 } : C_ENEMY);
+            DrawRectangleRec((Rectangle){ r.x, r.y + 9, r.width, 3 }, (Color){ 236, 208, 150, 255 });
+        }
+        DrawRectangleRec((Rectangle){ x + 22, y + 14, 8, 3 }, C_STEEL_DK);
+        break;
+    case T_FACTORY: {                   /* saw-tooth roof and a smoking chimney */
+        DrawRectangleRec((Rectangle){ x + w - 16, y - 16, 10, 34 }, (Color){ 112, 74, 66, 255 });
+        for (int i = 0; i < 4; i++) {
+            float k = fmodf(time * 0.5f + i * 0.25f, 1.0f);
+            DrawCircleV((Vector2){ x + w - 11 + k * 16, y - 20 - k * 34 }, 4 + k * 7, (Color){ 70, 66, 78, (unsigned char)(150 * (1 - k)) });
+        }
+        DrawRectangleRec((Rectangle){ x, y + 18, w, h - 18 }, C_STEEL);
+        for (int i = 0; i < 3; i++) {
+            float rx = x + i * 22;
+            DrawTriangle((Vector2){ rx, y + 18 }, (Vector2){ rx + 22, y + 18 }, (Vector2){ rx, y + 4 }, C_STEEL_DK);
+            DrawRectangleRec((Rectangle){ rx + 5, y + 26, 12, 8 }, (Color){ 250, 200, 120, 255 });
+        }
+        DrawRectangleRec((Rectangle){ x, y + h - 5, w, 5 }, C_STEEL_DK);
+        break;
+    }
+    case T_TANK: {                      /* the gun follows whatever it is aiming at */
+        Vector2 piv = { b.x, y + 5 };
+        DrawLineEx(piv, (Vector2){ piv.x + cosf(t->aim) * 22, piv.y - sinf(t->aim) * 22 }, 3, C_STEEL_DK);
+        DrawRectangleRounded((Rectangle){ b.x - 9, y, 18, 9 }, 0.6f, 5, (Color){ 104, 112, 86, 255 });
+        Quad((Vector2){ x + 3, y + 8 }, (Vector2){ x + w - 3, y + 8 }, (Vector2){ x + w, y + 13 }, (Vector2){ x, y + 13 }, (Color){ 122, 130, 96, 255 });
+        DrawRectangleRounded((Rectangle){ x, y + 12, w, 6 }, 1, 5, C_STEEL_DK);
+        for (int i = 0; i < 4; i++) DrawCircleV((Vector2){ x + 6 + i * 9.3f, y + 15 }, 2, C_STEEL);
+        break;
+    }
+    }
+    if (t->flash > 0) DrawRectangleRec((Rectangle){ x, y, w, h }, (Color){ 255, 255, 255, 150 });
+}
+
+static void DrawShots(const Game *g) {
+    for (int i = 0; i < MAX_BULLETS; i++) {
+        const Bullet *b = &g->bullets[i];
+        if (!b->live) continue;
+        Vector2 a = S(b->x, b->y);
+        if (b->hostile) { DrawCircleV(a, 3.5f, (Color){ 255, 150, 70, 255 }); DrawCircleV(a, 1.8f, (Color){ 255, 236, 190, 255 }); }
+        else DrawLineEx(a, S(b->x - b->vx * 0.014f, b->y - b->vy * 0.014f), 2, (Color){ 255, 240, 170, 255 });
+    }
+    for (int i = 0; i < MAX_BOMBS; i++) {
+        const Bomb *b = &g->bombs[i];
+        if (!b->live) continue;
+        float a = atan2f(b->vy, b->vx), c = cosf(a), s = sinf(a);
+        DrawLineEx(S(b->x - c * 7, b->y - s * 7), S(b->x + c * 5, b->y + s * 5), 5, (Color){ 36, 36, 44, 255 });
+        DrawLineEx(S(b->x - c * 10, b->y - s * 10), S(b->x - c * 6, b->y - s * 6), 7, (Color){ 150, 62, 60, 255 });
+    }
+}
+
+static void DrawParticles(const Game *g) {
+    for (int i = 0; i < MAX_PARTS; i++) {
+        const Particle *p = &g->parts[i];
+        if (p->life <= 0) continue;
+        float k = p->life / p->span;    /* 1 when new, 0 when spent */
+        Vector2 a = S(p->x, p->y);
+        switch (p->kind) {
+        case P_FIRE:
+            DrawCircleV(a, p->size * (0.4f + 0.6f * k), (Color){ 255, (unsigned char)(90 + 150 * k), (unsigned char)(40 + 120 * k * k), (unsigned char)(255 * (k < 0.3f ? k / 0.3f : 1)) });
+            break;
+        case P_SMOKE:
+            DrawCircleV(a, p->size * (1.8f - k), (Color){ 62, 58, 66, (unsigned char)(140 * k) });
+            break;
+        case P_DEBRIS:
+            DrawRectangleRec((Rectangle){ a.x - p->size * 0.5f, a.y - p->size * 0.5f, p->size, p->size }, (Color){ 40, 36, 38, 255 });
+            break;
+        default:
+            DrawRectangleRec((Rectangle){ a.x - 1, a.y - 1, 2, 2 }, (Color){ 255, 230, 140, 255 });
+        }
+    }
+}
+
 void render_world(const Game *g) {
     camX = g->camX;
     camY = g->camY;
+    if (g->shake > 0) {                 /* a blast rattles the view */
+        camX += sinf(g->time * 71) * g->shake * 14;
+        camY += cosf(g->time * 83) * g->shake * 10;
+    }
     DrawRectangleGradientV(0, 0, SCREEN_W, VIEW_H, C_SKY_TOP, C_SKY_LOW);
     float sunY = VIEW_H - 150 + camY * 0.25f;
     DrawCircle((int)(900 - camX * 0.02f), (int)sunY, 64, (Color){ 255, 214, 160, 60 });
@@ -130,6 +234,9 @@ void render_world(const Game *g) {
     DrawBackdrop(0.3f, 90, 34, 0.0073f, 2.4f, C_MID);
     DrawTerrain(&g->world);
     DrawAirstrip(&g->world);
+    for (int i = 0; i < g->world.numTargets; i++) DrawTarget(&g->targets[i], g->time);
+    DrawShots(g);
     if (g->player.alive)
         DrawBiplane(&g->player, (Color){ 232, 220, 190, 255 }, (Color){ 244, 238, 220, 255 }, (Color){ 46, 122, 130, 255 });
+    DrawParticles(g);
 }
