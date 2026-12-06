@@ -26,7 +26,7 @@ release builds.
 
 Destroy every target (huts, fuel depots, factories, tanks and the gunboats on the lakes) to clear
 the round, then fly home: the next round starts only once you have landed and stopped, and in a
-two-player game once both of you have. The view then fades out and comes up again on the next
+network game once all of you have. The view then fades out and comes up again on the next
 round's map. There are eight rounds, each with a whole map of its own that is the same every time
 you play it, and each harder than the last: higher peaks and more of them, steeper and more
 broken ground, wider lakes, a shorter runway in a tighter valley, more rocks and birds and
@@ -78,38 +78,42 @@ Things to know:
 
 You have three lives, and your plane can take three bullet hits before it goes down.
 
-## Two players
+## Network games
 
-Two players on the same local network can fly together against the enemy. One chooses
-**Host a game** and waits; the other chooses **Join a game**, picks the host from the list (or
-types the address the host's screen shows) and presses Enter. `./wings --host` and
-`./wings --join <address>` do the same without the menu.
+Up to four players on the same local network can fly together against the enemy. One chooses
+**Host a game**; the others choose **Join a game**, pick the host from the list (or type the
+address the host's screen shows) and press Enter. The host's screen lists everyone as they come
+in, and each guest's says which pilot they are and waits. When everyone is there the host
+presses **Enter** to start the game; after that nobody else can join. `./wings --host` and
+`./wings --join <address>` open the host and join screens without the menu.
 
-- Both fly from the same airstrip. The guest's plane has orange trim and the mini-map shows your
-  wingman as a steady dot.
+- Everyone flies from the same airstrip, lined up nose to tail. Each plane has trim of its own
+  colour (the host's teal, then orange, pink and violet in the order the guests joined), and the
+  mini-map shows the others as steady dots in those colours.
 - Each pilot has their own fuel, ammunition, bombs, armour and three lives. The score is shared,
-  and the game ends when both are out. Your guns cannot hurt your wingman; your bombs can.
-- If the guest leaves, the host carries on alone. If the host leaves, the game ends for the guest.
-- There is no pause in a two-player game, and it does not count towards the best score.
+  and the game ends when everyone is out. Your guns cannot hurt the others; your bombs can.
+- If a guest leaves, the rest carry on. If the host leaves, the game ends for the guests.
+- When the game is over the host can start it again with the pilots who are still there.
+- There is no pause in a network game, and it does not count towards the best score.
 
-The host runs the game and sends the state of play to the guest over TCP port 47800; hosts
-announce themselves on UDP port 47801. The guest does not wait for the host's word to see its own
-controls take hold: it flies the game on from each state it is sent. macOS may ask each player to allow local network access
-or incoming connections the first time. Both players need the same build, and it is meant for a
-local network, not the internet. macOS and Linux only.
+The host runs the game and sends the state of play to each guest over TCP port 47800; while it
+is taking pilots it announces itself on UDP port 47801. A guest does not wait for the host's word
+to see its own controls take hold: it flies the game on from each state it is sent. macOS may ask
+each player to allow local network access or incoming connections the first time. All players
+need the same build, and it is meant for a local network, not the internet. macOS and Linux only.
 
 ## Code
 
 | File | What is in it |
 | --- | --- |
-| `src/main.c` | Window, input, menu, host and join screens, pause, best score |
+| `src/main.c` | Window, input, menu, host, join and waiting screens, pause, best score |
 | `src/game.c` | Rules: player, shots, bombs, targets, rounds, autopilot |
 | `src/plane.c` | The flight model shared by the player and the enemy |
 | `src/enemy.c` | Enemy pilots |
 | `src/world.c` | Each round's landscape: hills, lakes, rocks, and where the targets stand |
 | `src/birds.c` | The flocks of birds |
 | `src/render.c` | All drawing: world, planes, effects, HUD, mini-map, menu |
-| `src/net.c` | Two-player networking: sockets, finding hosts, sending the state of play, the guest flying on ahead |
+| `src/net.c` | Network games: sockets, finding hosts, gathering the guests, sending the state of play, a guest flying on ahead |
 | `src/screen.c` | Full screen, covering the whole display on a Mac |
 | `src/sound.c` | Sounds, synthesised at start-up (no audio files) |
 | `src/selftest.c` | Headless tests of the rules |

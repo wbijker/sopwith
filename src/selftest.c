@@ -463,6 +463,31 @@ static void TestTwoPilots(void) {
     for (int f = 0; f < 60; f++) game_update(&g, ins, DT);
     CHECK(g.state == ST_OVER, "the game should end when nobody is left");
 
+    /* four fit on the runway, even the shortest, and all get off it */
+    for (int level = 1; level <= LEVELS; level += LEVELS - 1) {
+        game_new(&g, MAX_PILOTS);
+        if (level > 1) {
+            for (int i = 0; i < g.world.numTargets; i++) g.targets[i].alive = false;
+            g.targetsLeft = 0;
+            g.round = level - 1;
+            Input none[MAX_PILOTS] = { { 0 } };
+            for (int f = 0; f < 60 * 10 && g.round < level; f++) game_update(&g, none, DT);
+        }
+        bool fit = g.round == level;
+        for (int i = 0; i < MAX_PILOTS; i++) {
+            const Plane *q = &g.pilots[i].plane;
+            if (!g.pilots[i].active || !q->grounded || fabsf(q->x - g.world.homeX) > g.world.stripHalf) fit = false;
+            if (i && q->x - g.pilots[i - 1].plane.x < 50) fit = false;
+        }
+        CHECK(fit, "four pilots should start in a row on round %d's runway", level);
+        Input go[MAX_PILOTS];
+        for (int i = 0; i < MAX_PILOTS; i++) go[i] = (Input){ .throttle = 1, .pitch = 1 };
+        for (int f = 0; f < 60 * 3; f++) { if (f == 100) for (int i = 0; i < MAX_PILOTS; i++) go[i].pitch = 0; game_update(&g, go, DT); }
+        int up = 0;
+        for (int i = 0; i < MAX_PILOTS; i++) up += g.pilots[i].plane.alive && !g.pilots[i].plane.grounded && g.pilots[i].lives == 3;
+        CHECK(up == MAX_PILOTS, "all four should take off from round %d's runway (%d did)", level, up);
+    }
+
     /* with the round won, it takes both of them on the ground to start the next */
     game_new(&g, 2);
     for (int i = 0; i < g.world.numTargets; i++) g.targets[i].alive = false;
@@ -478,80 +503,149 @@ static void TestTwoPilots(void) {
     CHECK(g.round == 2 && g.pilots[1].plane.grounded && g.pilots[1].plane.alive, "both down should start it (round %d)", g.round);
 }
 
-/* A whole network game inside one program: a host and a guest talking over this machine's own
-   loopback address. The guest's controls must fly the second plane on the host, and the guest's
-   copy of the game must end up the same as the host's. */
+/* A whole network game inside one program: a host and two guests talking over this machine's
+   own loopback address. The guests wait until the host starts; then each one's controls must
+   fly its own plane on the host, and each one's copy of the game must end up the same as the
+   host's. */
 static void TestNetwork(void) {
-    static Game seen;                   /* the game as the guest sees it */
-    Net *host = net_host(), *guest = net_guest();
-    CHECK(host && guest, "could not open the network ports (is another copy running?)");
-    if (!host || !guest) { net_close(host); net_close(guest); return; }
+    static Game seen[2];                /* the game as each guest sees it */
+    net_ports(47810, 47811);            /* not the game's own, so the test runs while a real game is on */
+    Net *host = net_host(), *guest[2] = { net_guest(), NULL };
+    CHECK(host && guest[0], "could not open the network ports (is another test running?)");
+    if (!host || !guest[0]) { net_close(host); net_close(guest[0]); return; }
 
     char ips[4][16];
     int found = 0;
-    for (int i = 0; i < 250 && !found; i++) { net_poll(host); net_poll(guest); found = net_found(guest, ips, 4); usleep(10000); }
-    CHECK(found > 0, "the guest should hear the host announcing its game");
+    for (int i = 0; i < 250 && !found; i++) { net_poll(host); net_poll(guest[0]); found = net_found(guest[0], ips, 4); usleep(10000); }
+    CHECK(found > 0, "a guest should hear the host announcing its game");
 
-    CHECK(net_join(guest, "127.0.0.1"), "joining should start");
-    for (int i = 0; i < 300 && !(net_ready(host) && net_ready(guest)); i++) { net_poll(host); net_poll(guest); usleep(5000); }
-    CHECK(net_ready(host) && net_ready(guest), "host and guest should connect");
+    /* the guests come in one after the other and wait: nothing starts until the host says so */
+    guest[1] = net_guest();
+    game_new(&g, 1);
+    for (int k = 0; k < 2; k++) {
+        CHECK(net_join(guest[k], "127.0.0.1"), "joining should start");
+        for (int i = 0; i < 300 && !(net_guests(host) == k + 1 && net_me(guest[k]) == k + 1 && net_pilots(guest[0]) == k + 2); i++) {
+            net_poll(host);
+            for (int j = 0; j <= k; j++) { net_poll(guest[j]); CHECK(!net_recv_state(guest[j], &seen[j]), "no state should come before the host starts"); }
+            usleep(5000);
+        }
+        CHECK(net_guests(host) == k + 1 && net_ready(guest[k]), "guest %d should connect", k + 1);
+        CHECK(net_me(guest[k]) == k + 1 && net_pilots(guest[0]) == k + 2, "the guests should be told who is waiting (pilot %d, %d there)", net_me(guest[k]), net_pilots(guest[0]));
+    }
+    net_send_state(host, &g, (Input[MAX_PILOTS]){ { 0 } });
+    for (int i = 0; i < 20; i++) { net_poll(host); net_poll(guest[0]); usleep(1000); }
+    CHECK(!net_recv_state(guest[0], &seen[0]), "the host should send no state until it has started the game");
 
-    game_new(&g, 2);
-    game_new(&seen, 2);
-    static Game ahead;                  /* the same, flown on by the guest through what the host has yet to hear */
-    game_new(&ahead, 2);
-    Input ins[MAX_PILOTS] = { { 0 }, { 0 } };
-    int got = 0;
-    float off = 0;
-    /* The guest always works from a state one frame old, as it would with a real line between
+    /* one who thinks better of it before the start leaves a place, and the next closes up into it */
+    Net *extra = net_guest();
+    net_join(extra, "127.0.0.1");
+    for (int i = 0; i < 300 && net_guests(host) < 3; i++) { net_poll(host); net_poll(extra); usleep(5000); }
+    CHECK(net_guests(host) == 3, "a third guest should fit");
+    net_close(guest[0]);
+    guest[0] = guest[1];
+    guest[1] = extra;
+    for (int i = 0; i < 300 && !(net_guests(host) == 2 && net_me(guest[0]) == 1 && net_me(guest[1]) == 2); i++) {
+        net_poll(host);
+        for (int j = 0; j < 2; j++) { net_poll(guest[j]); net_recv_state(guest[j], &seen[j]); }
+        usleep(5000);
+    }
+    CHECK(net_guests(host) == 2 && net_me(guest[0]) == 1 && net_me(guest[1]) == 2, "the guests left should close up (%d there, pilots %d and %d)",
+          net_guests(host), net_me(guest[0]), net_me(guest[1]));
+
+    int pilots = net_start(host);
+    CHECK(pilots == 3, "the host should start with three pilots (%d)", pilots);
+    game_new(&g, pilots);
+    game_new(&seen[0], 1);
+    game_new(&seen[1], 1);
+    static Game ahead[2];               /* the same, flown on by each guest through what the host has yet to hear */
+    Input ins[MAX_PILOTS] = { { 0 } };
+    int got[2] = { 0, 0 };
+    float off = 0, offOther = 0;
+    /* A guest always works from a state one frame old, as it would with a real line between
        them, so its own flying-on is what has to keep its plane where the host will put it. */
     for (int f = 0; f < 300; f++) {
-        Input mine = { .throttle = 1, .fire = true, .pitch = f > 100 && f < 120, .bomb = f == 280 };
-        net_poll(guest);
-        net_send_input(guest, &mine, DT);
-        bool fresh = net_recv_state(guest, &seen);
-        got += fresh;
-        if (fresh) ahead = seen;
-        net_predict(guest, &ahead, fresh);
+        for (int k = 0; k < 2; k++) {   /* the first climbs away shooting; the second only opens the throttle a little later */
+            Input mine = { .throttle = 1, .fire = k == 0, .pitch = k == 0 && f > 100 && f < 120, .bomb = k == 0 && f == 280 };
+            if (k == 1 && f < 60) mine = (Input){ 0 };
+            net_poll(guest[k]);
+            net_send_input(guest[k], &mine, DT);
+            bool fresh = net_recv_state(guest[k], &seen[k]);
+            got[k] += fresh;
+            if (fresh) ahead[k] = seen[k];
+            if (got[k]) net_predict(guest[k], &ahead[k], fresh);
+        }
         usleep(500);
         net_poll(host);
-        net_recv_input(host, &ins[1], DT);
+        net_recv_input(host, ins, DT);
         game_update(&g, ins, DT);
-        net_send_state(host, &g, &ins[0]);
+        net_send_state(host, &g, ins);
         g.sfx = 0;
-        off = fmaxf(off, hypotf(ahead.pilots[1].plane.x - g.pilots[1].plane.x, ahead.pilots[1].plane.y - g.pilots[1].plane.y));
+        for (int k = 0; k < 2 && got[k]; k++)
+            for (int i = 1; i <= 2; i++) {                      /* its own plane, and the other guest's too */
+                float d = hypotf(ahead[k].pilots[i].plane.x - g.pilots[i].plane.x, ahead[k].pilots[i].plane.y - g.pilots[i].plane.y);
+                if (i == k + 1) off = fmaxf(off, d); else offOther = fmaxf(offOther, d);
+            }
         usleep(500);
     }
-    for (int i = 0; i < 20; i++) { net_poll(host); net_poll(guest); net_recv_state(guest, &seen); usleep(1000); }
-    CHECK(got > 250, "the guest should get the state nearly every frame (got %d of 300)", got);
+    for (int i = 0; i < 20; i++) { net_poll(host); for (int k = 0; k < 2; k++) { net_poll(guest[k]); net_recv_state(guest[k], &seen[k]); } usleep(1000); }
+    CHECK(got[0] > 250 && got[1] > 250, "the guests should get the state nearly every frame (got %d and %d of 300)", got[0], got[1]);
     CHECK(g.pilots[1].plane.speed > 100 && !g.pilots[1].plane.grounded && g.pilots[1].ammo < AMMO_MAX && g.pilots[1].bombsLeft < BOMBS_MAX,
-          "the guest's controls should fly the second plane on the host");
-    CHECK(g.pilots[0].plane.speed == 0, "the host's own plane should not have moved");
-    CHECK(off < 1, "flying on from an old state, the guest should have its plane where the host does (%.1f out)", off);
-    int live[2] = { 0, 0 };
-    for (int i = 0; i < MAX_PARTS; i++) { live[0] += g.parts[i].life > 0; live[1] += seen.parts[i].life > 0; }
-    bool same = memcmp(g.pilots, seen.pilots, offsetof(Game, bullets) - offsetof(Game, pilots)) == 0 && memcmp(g.bombs, seen.bombs, sizeof g.bombs) == 0;
-    int shots = 0;
-    for (int i = 0; i < MAX_BULLETS; i++) {                     /* only the shots in the air are sent */
-        const Bullet *a = &g.bullets[i], *b = &seen.bullets[i];
-        if (a->live != b->live || (a->live && memcmp(a, b, sizeof *a) != 0)) same = false;
-        shots += a->live;
+          "the first guest's controls should fly the second plane on the host");
+    CHECK(g.pilots[2].plane.speed > 100 && g.pilots[2].plane.grounded && g.pilots[2].ammo == AMMO_MAX && g.pilots[2].plane.x < g.pilots[1].plane.x,
+          "the second guest's controls should work the third plane, and only that");
+    CHECK(g.pilots[0].plane.speed == 0 && !g.pilots[3].active, "the host's own plane should not have moved, and there is no fourth");
+    CHECK(off < 1, "flying on from an old state, a guest should have its plane where the host does (%.1f out)", off);
+    /* the other guest's it can only guess at, from what they were holding when the state was sent */
+    CHECK(offOther < 5, "and the other guest's plane close to it (%.1f out)", offOther);
+    for (int k = 0; k < 2; k++) {
+        int live[2] = { 0, 0 };
+        for (int i = 0; i < MAX_PARTS; i++) { live[0] += g.parts[i].life > 0; live[1] += seen[k].parts[i].life > 0; }
+        bool same = memcmp(g.pilots, seen[k].pilots, offsetof(Game, bullets) - offsetof(Game, pilots)) == 0 && memcmp(g.bombs, seen[k].bombs, sizeof g.bombs) == 0;
+        int shots = 0;
+        for (int i = 0; i < MAX_BULLETS; i++) {                 /* only the shots in the air are sent */
+            const Bullet *a = &g.bullets[i], *b = &seen[k].bullets[i];
+            if (a->live != b->live || (a->live && memcmp(a, b, sizeof *a) != 0)) same = false;
+            shots += a->live;
+        }
+        CHECK(same && shots > 0 && seen[k].time == g.time && seen[k].rng == g.rng && seen[k].score == g.score && live[0] == live[1],
+              "guest %d's copy of the game should match the host's", k + 1);
+        CHECK(seen[k].sfx & SFX_GUN, "sounds should reach guest %d", k + 1);
+        CHECK(net_me(guest[k]) == k + 1, "guest %d should know which pilot it is (%d)", k + 1, net_me(guest[k]));
     }
-    CHECK(same && shots > 0 && seen.time == g.time && seen.rng == g.rng && seen.score == g.score && live[0] == live[1],
-          "the guest's copy of the game should match the host's");
-    CHECK(seen.sfx & SFX_GUN, "sounds should reach the guest");
 
-    net_close(guest);
-    for (int i = 0; i < 100 && !net_dropped(host); i++) { net_poll(host); usleep(2000); }
-    CHECK(net_dropped(host), "the host should notice the guest leaving");
+    /* nobody can come in once the game is on */
+    Net *late = net_guest();
+    net_join(late, "127.0.0.1");
+    for (int i = 0; i < 400 && !net_failed(late); i++) { net_poll(host); net_poll(late); usleep(10000); }
+    CHECK(net_failed(late) && net_guests(host) == 2, "a game under way should take no more pilots");
+    net_close(late);
+
+    /* the first guest leaves: the host hears which pilot that was, and the other keeps its place */
+    net_close(guest[0]);
+    int who = 0;
+    for (int i = 0; i < 100 && !who; i++) { net_poll(host); who = net_lost(host); usleep(2000); }
+    CHECK(who == 1 && net_lost(host) == 0 && net_guests(host) == 1, "the host should notice which guest left (pilot %d, %d still there)", who, net_guests(host));
+    net_recv_input(host, ins, DT);
+    net_send_state(host, &g, ins);
+    for (int i = 0; i < 20; i++) { net_poll(host); net_poll(guest[1]); net_recv_state(guest[1], &seen[1]); usleep(1000); }
+    CHECK(net_me(guest[1]) == 2 && !net_dropped(guest[1]), "the guest who stayed should still be the third pilot");
+    /* starting again, those left close up */
+    CHECK(net_start(host) == 2, "starting again should count the pilots left");
+    net_send_state(host, &g, ins);
+    for (int i = 0; i < 20; i++) { net_poll(host); net_poll(guest[1]); net_recv_state(guest[1], &seen[1]); usleep(1000); }
+    CHECK(net_me(guest[1]) == 1, "and move the guest who stayed up a place (pilot %d)", net_me(guest[1]));
     net_close(host);
+    for (int i = 0; i < 100 && !net_dropped(guest[1]); i++) { net_poll(guest[1]); usleep(2000); }
+    CHECK(net_dropped(guest[1]), "a guest should notice the host leaving");
+    net_close(guest[1]);
 
     /* a guest with nobody to join gives up rather than hanging */
-    guest = net_guest();
-    net_join(guest, "127.0.0.1");
-    for (int i = 0; i < 400 && !net_failed(guest); i++) { net_poll(guest); usleep(10000); }
-    CHECK(net_failed(guest) && !net_ready(guest), "joining with no host should fail cleanly");
-    net_close(guest);
+    Net *alone = net_guest();
+    net_join(alone, "127.0.0.1");
+    for (int i = 0; i < 400 && !net_failed(alone); i++) { net_poll(alone); usleep(10000); }
+    CHECK(net_failed(alone) && !net_ready(alone), "joining with no host should fail cleanly");
+    net_close(alone);
+    net_ports(47800, 47801);
 }
 
 int selftest(void) {

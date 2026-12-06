@@ -19,6 +19,13 @@
 #define C_TRIM_1    (Color){ 46, 122, 130, 255 }
 #define C_TRIM_2    (Color){ 226, 132, 52, 255 }
 
+/* each pilot's plane has trim of its own colour */
+static Color Trim(int pilot) {
+    static const Color trim[MAX_PILOTS] = { { 46, 122, 130, 255 }, { 226, 132, 52, 255 }, { 214, 96, 156, 255 }, { 168, 132, 226, 255 } };
+    return trim[pilot];
+}
+static const char *trimName[MAX_PILOTS] = { "teal", "orange", "pink", "violet" };
+
 static float camX, camY;                /* copied from the game at the start of each frame */
 
 static Vector2 S(float wx, float wy) { return (Vector2){ wx - camX, VIEW_H - (wy - camY) }; }
@@ -337,9 +344,9 @@ void render_world(const Game *g) {
     for (int i = 0; i < g->numEnemies; i++)
         if (g->enemies[i].alive)
             DrawBiplane(&g->enemies[i], (Color){ 150, 62, 60, 255 }, (Color){ 70, 66, 78, 255 }, (Color){ 36, 34, 44, 255 });
-    for (int i = 0; i < MAX_PILOTS; i++)                        /* the second player flies with orange trim */
+    for (int i = 0; i < MAX_PILOTS; i++)
         if (g->pilots[i].active && g->pilots[i].plane.alive)
-            DrawBiplane(&g->pilots[i].plane, (Color){ 232, 220, 190, 255 }, (Color){ 244, 238, 220, 255 }, i ? C_TRIM_2 : C_TRIM_1);
+            DrawBiplane(&g->pilots[i].plane, (Color){ 232, 220, 190, 255 }, (Color){ 244, 238, 220, 255 }, Trim(i));
     DrawParticles(g);
     if (g->fade > 0) {                  /* between rounds the view goes dark and comes back on the new landscape */
         float f = clampf(g->fade, 0, 1);
@@ -389,10 +396,10 @@ static void DrawMiniMap(const Game *g, int me) {
         if (g->enemies[i].alive) DrawRectangle((int)MX(g->enemies[i].x) - 2, (int)MY(g->enemies[i].y) - 2, 4, 4, (Color){ 250, 170, 70, 255 });
     /* the part of the world on screen */
     DrawRectangleLines((int)MX(g->camX), y0, (int)(SCREEN_W * sx), h, (Color){ 255, 255, 255, 50 });
-    for (int i = 0; i < MAX_PILOTS; i++) {                      /* you blink white; your wingman is steady */
+    for (int i = 0; i < MAX_PILOTS; i++) {                      /* you blink white; the others are steady, in their colours */
         const Plane *p = &g->pilots[i].plane;
         if (!g->pilots[i].active || !p->alive) continue;
-        if (i != me) DrawRectangle((int)MX(p->x) - 2, (int)MY(p->y) - 2, 4, 4, i ? C_TRIM_2 : C_TEAL);
+        if (i != me) DrawRectangle((int)MX(p->x) - 2, (int)MY(p->y) - 2, 4, 4, i ? Trim(i) : C_TEAL);
         else if (fmodf(g->time, 0.4f) < 0.3f) DrawRectangle((int)MX(p->x) - 2, (int)MY(p->y) - 2, 5, 5, WHITE);
     }
 #undef MX
@@ -430,9 +437,17 @@ void render_hud(const Game *g, int me, int highScore) {
         DrawRectangleRec((Rectangle){ lx + 7, ly - 5, 5, 14 }, C_TEAL);
         DrawRectangleRec((Rectangle){ lx, ly - 4, 3, 5 }, C_TEAL);
     }
-    if (g->numPilots > 1) {                                     /* how your wingman is doing */
+    if (g->numPilots == 2) {                                    /* how your wingman is doing */
         const Pilot *other = &g->pilots[1 - me];
         DrawText(!other->active ? "WINGMAN GONE" : TextFormat("WINGMAN %d", other->lives), x, VIEW_H + 92, 10, me ? C_TEAL : C_TRIM_2);
+    } else if (g->numPilots > 2) {                              /* or all of them: the lives each has left, in their colours */
+        DrawText("WINGMEN", x, VIEW_H + 92, 10, C_DIM);
+        for (int i = 0, at = x + 58; i < g->numPilots; i++) {
+            if (i == me) continue;
+            DrawRectangle(at, VIEW_H + 93, 8, 8, i ? Trim(i) : C_TEAL);
+            DrawText(g->pilots[i].active ? TextFormat("%d", g->pilots[i].lives) : "-", at + 12, VIEW_H + 92, 10, C_INK);
+            at += 30;
+        }
     }
     DrawText("ARMOUR", x + 150, VIEW_H + 60, 10, C_DIM);
     for (int i = 0; i < game_max_hp(g); i++)
@@ -471,7 +486,7 @@ void render_menu(int best, const char *notice) {
     TextCentred("CANVAS WINGS", 70, 90, C_INK);
     TextCentred("bomb the enemy's works, mind your fuel, get home in one piece", 168, 20, (Color){ 250, 214, 150, 255 });
     Choice(SCREEN_W / 2 - 330, 1, "FLY ALONE", TextFormat("best %06d", best));
-    Choice(SCREEN_W / 2 - 105, 2, "HOST A GAME", "open a game for a second pilot");
+    Choice(SCREEN_W / 2 - 105, 2, "HOST A GAME", "open a game for up to three others");
     Choice(SCREEN_W / 2 + 120, 3, "JOIN A GAME", "fly with someone who is hosting");
     if (notice[0]) TextCentred(notice, 328, 20, C_WARN);
     else TextCentred("press 1, 2 or 3", 328, 20, C_INK);
@@ -533,7 +548,7 @@ void render_icon(const char *path) {
     UnloadRenderTexture(rt);
 }
 
-/* ---------- setting up a two-player game ---------- */
+/* ---------- setting up a network game ---------- */
 static void Panel(const char *title) {
     DrawRectangle(0, 0, SCREEN_W, SCREEN_H, (Color){ 16, 16, 28, 150 });
     DrawRectangle(SCREEN_W / 2 - 330, 150, 660, 360, (Color){ 30, 32, 42, 235 });
@@ -541,18 +556,43 @@ static void Panel(const char *title) {
     TextCentred(title, 172, 40, C_INK);
 }
 
-void render_host(const char *ip, bool failed) {
+void render_host(const char *ip, bool failed, char guests[][16], int count) {
     Panel("HOST A GAME");
     if (failed) {
         TextCentred("Could not open the game's network port.", 270, 20, C_WARN);
         TextCentred("Is another copy of the game already hosting on this machine?", 304, 20, C_INK);
     } else {
-        TextCentred(TextFormat("Waiting for the other pilot%.*s", (int)(GetTime() * 2) % 4, "..."), 250, 20, C_INK);
-        TextCentred("They choose JOIN A GAME on the same network and should see this machine listed.", 300, 10, C_INK);
-        TextCentred("If they do not, they can type this address:", 340, 10, C_INK);
-        TextCentred(ip, 362, 40, (Color){ 250, 214, 150, 255 });
+        /* everyone who is in, in the order and the colours they will fly in */
+        int x = SCREEN_W / 2 - 290;
+        DrawText(TextFormat("PILOTS  %d OF %d", count + 1, MAX_PILOTS), x, 236, 10, C_DIM);
+        for (int i = 0; i <= count; i++) {
+            DrawRectangle(x, 260 + i * 30, 16, 16, Trim(i));
+            DrawText(i ? guests[i - 1] : "you", x + 28, 258 + i * 30, 20, C_INK);
+        }
+        if (count < MAX_PILOTS - 1) DrawText(TextFormat("waiting for more%.*s", (int)(GetTime() * 2) % 4, "..."), x + 28, 258 + (count + 1) * 30, 20, C_DIM);
+        int rx = SCREEN_W / 2 + 40;
+        DrawText("OTHERS CHOOSE JOIN A GAME ON THIS", rx, 236, 10, C_DIM);
+        DrawText("NETWORK, OR TYPE THIS ADDRESS:", rx, 250, 10, C_DIM);
+        DrawText(ip, rx, 274, 30, (Color){ 250, 214, 150, 255 });
+        if (count > 0) TextCentred("Press Enter to start the game", 410, 20, (Color){ 250, 214, 150, 255 });
+        else TextCentred("You can start once someone has joined.", 410, 20, C_DIM);
     }
-    TextCentred("Esc to go back", 470, 20, C_DIM);
+    TextCentred(!failed && count > 0 ? "Enter to start, Esc to go back" : "Esc to go back", 470, 20, C_DIM);
+}
+
+/* A guest who is in, until the host starts the game. */
+void render_wait(int me, int pilots) {
+    Panel("JOIN A GAME");
+    if (me < 1 || me >= MAX_PILOTS) TextCentred("You are in.", 250, 20, C_INK);
+    else {
+        TextCentred(TextFormat("You are in: pilot %d of %d so far.", me + 1, pilots), 250, 20, C_INK);
+        const char *text = TextFormat("You fly the plane with %s trim", trimName[me]);
+        int w = MeasureText(text, 20);
+        DrawRectangle((SCREEN_W - w) / 2 - 28, 302, 16, 16, Trim(me));
+        TextCentred(text, 300, 20, C_INK);
+    }
+    TextCentred(TextFormat("Waiting for the host to start the game%.*s", (int)(GetTime() * 2) % 4, "..."), 370, 20, (Color){ 250, 214, 150, 255 });
+    TextCentred("Esc to leave", 470, 20, C_DIM);
 }
 
 void render_join(char ips[][16], int count, int sel, const char *typed, const char *status) {

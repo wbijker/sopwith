@@ -84,7 +84,8 @@ static void ResetPilot(Game *g, Pilot *pl) {
     memset(p, 0, sizeof *p);
     p->alive = true;
     p->grounded = true;
-    p->x = g->world.homeX - g->world.stripHalf + 60 + 80 * (int)(pl - g->pilots);     /* nose to tail */
+    /* nose to tail; more than two close up, to fit on the shortest runway with room to take off */
+    p->x = g->world.homeX - g->world.stripHalf + (g->numPilots > 2 ? 40 + 60 * (int)(pl - g->pilots) : 60 + 80 * (int)(pl - g->pilots));
     p->y = g->world.homeY + WHEEL;
     p->hp = game_max_hp(g);
     pl->ammo = AMMO_MAX;
@@ -504,17 +505,18 @@ static void EndOfRound(Game *g, float dt) {
         SayAll(g, text, 3);
     }
     bool down[MAX_PILOTS], all = true;
+    int flying = 0;
     for (int i = 0; i < MAX_PILOTS; i++) {
         const Pilot *pl = &g->pilots[i];
         const Plane *p = &pl->plane;
         /* someone shot down with a life left will be back on the runway shortly: wait for them */
         down[i] = !pl->active || (p->alive ? p->grounded && p->speed < 5 : pl->lives == 0);
-        if (!down[i]) all = false;
+        if (!down[i]) { all = false; flying++; }
     }
     for (int i = 0; i < MAX_PILOTS; i++) {
         Pilot *pl = &g->pilots[i];
         if (!pl->active || !pl->plane.alive || pl->msgTimer > 0.3f) continue;
-        Say(pl, !down[i] ? (g->round >= LEVELS ? "LAND TO FINISH THE JOB" : "LAND TO START THE NEXT ROUND") : g->round >= LEVELS ? "" : all ? "GET READY" : "WAITING FOR YOUR WINGMAN TO LAND", 0.8f);
+        Say(pl, !down[i] ? (g->round >= LEVELS ? "LAND TO FINISH THE JOB" : "LAND TO START THE NEXT ROUND") : g->round >= LEVELS ? "" : all ? "GET READY" : flying > 1 ? "WAITING FOR THE OTHERS TO LAND" : "WAITING FOR YOUR WINGMAN TO LAND", 0.8f);
     }
     if (!all) {                         /* someone has taken off again: the view comes back */
         g->roundTimer = 1.5f;

@@ -24,16 +24,17 @@ static void DrawBars(Camera2D cam) {
 
 static Game game;
 
-enum { SCR_MENU, SCR_HOST, SCR_JOIN, SCR_PLAY };
+enum { SCR_MENU, SCR_HOST, SCR_JOIN, SCR_WAIT, SCR_PLAY };
 static int screen = SCR_MENU;
 static bool paused;
 
-/* A game is flown alone, or by two over the network: the host runs it and flies the first plane,
-   the guest sends its controls across and is shown what the host says happened. */
+/* A game is flown alone, or by several over the network: the host gathers the others, starts the
+   game, runs it and flies the first plane; each guest sends its controls across and is shown what
+   the host says happened. */
 enum { SOLO, HOST, GUEST };
 static int role = SOLO;
 static Net *net;
-static Input remote;                    /* the guest's controls, as last heard by the host */
+static Input remote[MAX_PILOTS];        /* the guests' controls, as last heard by the host, each in its pilot's place */
 static const char *notice = "";         /* why the last network game ended, shown on the menu */
 static char typed[16];                  /* an address typed on the join screen */
 static int joinSel;
@@ -110,7 +111,7 @@ static Input DemoInput(int frame, int me) {
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--selftest") == 0) return selftest();
     /* --shot name.png [frames] saves a picture and quits; --host and --join <address> go straight
-       to a two-player game without the menu */
+       to a network game's host and join screens without the menu */
     int shotFrames = 300;
     const char *shot = NULL, *joinTo = NULL;
     bool hostNow = false;
@@ -149,8 +150,8 @@ int main(int argc, char **argv) {
         if (IsKeyPressed(KEY_S)) sound_toggle();
         if (IsKeyPressed(KEY_F) && !shot) screen_toggle();
         screen_tend();
-        char found[4][16];
-        int numFound = 0;
+        char found[4][16], guests[MAX_PILOTS][16];
+        int numFound = 0, numGuests = 0;
         const char *status = "";
         if (net) net_poll(net);
 
@@ -166,11 +167,14 @@ int main(int argc, char **argv) {
             else if (IsKeyPressed(KEY_ESCAPE)) quit = true;
         } else if (screen == SCR_HOST) {
             if (IsKeyPressed(KEY_ESCAPE)) ToMenu("");
-            else if (net && net_ready(net)) {                   /* someone has joined: off we go */
-                role = HOST;
-                remote = (Input){ 0 };
-                game_new(&game, 2);
-                screen = SCR_PLAY;
+            else if (net) {                                     /* the others gather here until the host says go */
+                numGuests = net_guest_ips(net, guests, MAX_PILOTS);
+                if (numGuests > 0 && (IsKeyPressed(KEY_ENTER) || shot)) {
+                    role = HOST;
+                    memset(remote, 0, sizeof remote);
+                    game_new(&game, net_start(net));
+                    screen = SCR_PLAY;
+                }
             }
         } else if (screen == SCR_JOIN) {
             numFound = net ? net_found(net, found, 4) : 0;
@@ -181,47 +185,51 @@ int main(int argc, char **argv) {
                 if (((c >= '0' && c <= '9') || c == '.') && strlen(typed) < 15) { int n = (int)strlen(typed); typed[n] = (char)c; typed[n + 1] = 0; }
             if (IsKeyPressed(KEY_BACKSPACE) && typed[0]) typed[strlen(typed) - 1] = 0;
             if (IsKeyPressed(KEY_ESCAPE)) ToMenu("");
-            else if (net && net_ready(net)) {
-                role = GUEST;
-                game_new(&game, 2);
-                screen = SCR_PLAY;
-            } else if (net && IsKeyPressed(KEY_ENTER) && !net_joining(net)) {
+            else if (net && net_ready(net)) screen = SCR_WAIT;
+            else if (net && IsKeyPressed(KEY_ENTER) && !net_joining(net)) {
                 const char *ip = typed[0] ? typed : numFound ? found[joinSel] : NULL;
                 if (ip) net_join(net, ip);
             }
             if (net) status = net_joining(net) ? "connecting..." : net_failed(net) ? "no answer" : "";
+        } else if (screen == SCR_WAIT) {                        /* in, and waiting for the host to start */
+            if (net_dropped(net)) ToMenu("The host has left the game.");
+            else if (IsKeyPressed(KEY_ESCAPE)) ToMenu("");
+            else if (net_recv_state(net, &game)) {              /* the first state of play: the game is on */
+                role = GUEST;
+                game.camX = game.camY = 0;
+                screen = SCR_PLAY;
+            }
         } else if (role == GUEST) {
             /* the host flies the game: send the controls over, take what comes back, and fly on from
                there through the frames the host has yet to hear about */
-            Input in = shot ? DemoInput(frame, 1) : ReadInput();
+            Input in = shot ? DemoInput(frame, net_me(net)) : ReadInput();
             net_send_input(net, &in, dt);
             net_predict(net, &game, net_recv_state(net, &game));
-            game_camera(&game, 1, dt);
+            game_camera(&game, net_me(net), dt);
             if (net_dropped(net)) ToMenu("The host has left the game.");
             else if (IsKeyPressed(KEY_ESCAPE)) ToMenu("");
         } else {
-            if (net && net_dropped(net)) {                      /* the guest has gone: carry on alone */
-                Hangup();
-                game_drop_pilot(&game, 1);
+            if (net) {                                          /* a guest has gone: carry on without them */
+                for (int who; (who = net_lost(net)) > 0;) game_drop_pilot(&game, who);
+                if (net_guests(net) == 0) Hangup();             /* all of them: carry on alone */
             }
             bool alone = game.numPilots == 1;
-            Input mine = { 0 };
+            Input ins[MAX_PILOTS] = { { 0 } };
             if (IsKeyPressed(KEY_P) && alone && game.state != ST_OVER) paused = !paused;
             if (IsKeyPressed(KEY_ESCAPE)) { NoteScore(); ToMenu(""); }
             else if (game.state == ST_OVER) {
                 NoteScore();
-                if (IsKeyPressed(KEY_ENTER)) { game_new(&game, net ? 2 : 1); if (!net) role = SOLO; }
+                if (IsKeyPressed(KEY_ENTER)) { game_new(&game, net ? net_start(net) : 1); if (!net) role = SOLO; }
             } else if (!paused) {
-                Input ins[MAX_PILOTS] = { ReadInput(), { 0 } };
+                if (net) { net_recv_input(net, remote, dt); memcpy(ins, remote, sizeof ins); }
+                ins[0] = ReadInput();
                 if (shot) { dt = 1 / 60.0f; ins[0] = DemoInput(frame, 0); }
-                if (net) { net_recv_input(net, &remote, dt); ins[1] = remote; }
                 game_update(&game, ins, dt);
                 game_camera(&game, 0, dt);
-                mine = ins[0];
             }
-            if (net) net_send_state(net, &game, &mine);         /* every frame, so the guest sees a game over too */
+            if (net) net_send_state(net, &game, ins);           /* every frame, so the guests see a game over too */
         }
-        int me = role == GUEST ? 1 : 0;
+        int me = role == GUEST && net ? net_me(net) : 0;
         sound_frame(&game, me, screen == SCR_PLAY && !paused && game.state != ST_OVER);
         game.sfx = 0;
 
@@ -231,7 +239,8 @@ int main(int argc, char **argv) {
         BeginMode2D(cam);
         render_world(&game);
         if (screen == SCR_MENU) render_menu(best, notice);
-        else if (screen == SCR_HOST) render_host(net_local_ip(), net == NULL);
+        else if (screen == SCR_HOST) render_host(net_local_ip(), net == NULL, guests, numGuests);
+        else if (screen == SCR_WAIT) render_wait(net_me(net), net_pilots(net));
         else if (screen == SCR_JOIN) render_join(found, numFound, joinSel, typed, status);
         else {
             render_hud(&game, me, best);

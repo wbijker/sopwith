@@ -110,7 +110,7 @@ enum { SFX_GUN = 1, SFX_DROP = 2, SFX_BOOM = 4, SFX_HIT = 8, SFX_LAND = 16, SFX_
 /* ---------- the game ---------- */
 enum { ST_PLAY, ST_OVER };
 #define LEVELS 8                        /* rounds in a game, each with its own fixed landscape; clear the last to win */
-#define MAX_PILOTS 2                    /* one flying alone, or two over the network on the same side */
+#define MAX_PILOTS 4                    /* one flying alone, or up to four over the network on the same side */
 
 /* A player: their plane and everything that belongs to them alone. */
 typedef struct {
@@ -128,7 +128,7 @@ typedef struct {
 } Pilot;
 
 /* Everything from `pilots` up to `camX` is the state of play. In a network game the host owns it
-   and sends it to the other player many times a second; the landscape before it is the same
+   and sends it to the other players many times a second; the landscape before it is the same
    on both machines and the camera after it is each player's own. */
 typedef struct {
     World world;
@@ -180,33 +180,41 @@ void enemies_setup(Game *g);
 void enemies_update(Game *g, float dt);
 void enemy_kill(Game *g, Plane *e, bool byPlayer);
 
-/* ---------- two players over the local network (net.c) ---------- */
+/* ---------- several players over the local network (net.c) ---------- */
 #define GAME_SNAP_BEGIN offsetof(Game, pilots)
 #define GAME_SNAP_SIZE  ((int)(offsetof(Game, camX) - offsetof(Game, pilots)))
 
 typedef struct Net Net;
-Net  *net_host(void);                                   /* open a game for someone to join; NULL if the port is taken */
+Net  *net_host(void);                                   /* open a game for others to join; NULL if the port is taken */
+int   net_guests(const Net *n);                         /* host: how many have joined */
+int   net_guest_ips(const Net *n, char ips[][16], int max);
+int   net_start(Net *n);                                /* host: shut the door and start (or start again); how many pilots */
+int   net_lost(Net *n);                                 /* host: a pilot whose guest has left the game, 0 for none */
 Net  *net_guest(void);                                  /* start listening for hosts */
 int   net_found(Net *n, char ips[][16], int max);
 bool  net_join(Net *n, const char *ip);
 void  net_poll(Net *n);
-bool  net_ready(const Net *n);                          /* connected and talking */
+bool  net_ready(const Net *n);                          /* guest: connected and talking */
+int   net_me(const Net *n);                             /* guest: which pilot it is */
+int   net_pilots(const Net *n);                         /* guest: how many pilots the host has, itself included */
 bool  net_failed(const Net *n);
 bool  net_joining(const Net *n);
-bool  net_dropped(const Net *n);                        /* was connected, now is not */
+bool  net_dropped(const Net *n);                        /* guest: was connected, now is not */
 void  net_send_input(Net *n, const Input *in, float dt);         /* guest, once a frame */
-void  net_recv_input(Net *n, Input *in, float dt);               /* host, once a frame */
-void  net_send_state(Net *n, const Game *g, const Input *mine);
+void  net_recv_input(Net *n, Input ins[MAX_PILOTS], float dt);   /* host, once a frame */
+void  net_send_state(Net *n, const Game *g, const Input ins[MAX_PILOTS]);
 bool  net_recv_state(Net *n, Game *g);
 void  net_predict(Net *n, Game *g, bool fresh);                  /* guest: fly on from the host's last word */
 void  net_close(Net *n);
 const char *net_local_ip(void);
+void  net_ports(int game, int find);                     /* other ports than the usual, for the tests */
 
 /* ---------- drawing ---------- */
 void render_world(const Game *g);
 void render_hud(const Game *g, int me, int highScore);
 void render_menu(int best, const char *notice);
-void render_host(const char *ip, bool failed);
+void render_host(const char *ip, bool failed, char guests[][16], int count);
+void render_wait(int me, int pilots);
 void render_join(char ips[][16], int count, int sel, const char *typed, const char *status);
 void render_icon(const char *path);
 void render_overlay(const char *title, const char *hint);
