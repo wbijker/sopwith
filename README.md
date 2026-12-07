@@ -15,12 +15,14 @@ make test    # headless rules test (./wings --selftest)
 
 make build macos:silicon   # dist/macos-silicon/Canvas Wings.app (Apple Silicon, macOS 11+)
 make build macos:intel     # dist/macos-intel/Canvas Wings.app (Intel, macOS 10.13+)
-make build                 # both
+make build windows         # dist/windows/Canvas Wings.exe (64-bit Windows 10+; needs mingw-w64)
+make build                 # both Mac apps
 ```
 
 Needs a C compiler, `make` and `git`. Tested on macOS; the Makefile also has Linux link flags.
-The app bundles link raylib statically and are ad-hoc signed. There are no Windows or Linux
-release builds.
+The app bundles link raylib statically and are ad-hoc signed. The Windows program is one file
+with everything linked in, cross-compiled on the Mac (`brew install mingw-w64`); it is not signed,
+so Windows will ask before running it the first time. There is no Linux release build.
 
 ## Playing
 
@@ -111,11 +113,16 @@ presses **Enter** to start the game; after that nobody else can join. `./wings -
 - When the game is over the host can start it again with the pilots who are still there.
 - There is no pause in a network game, and it does not count towards the best score.
 
-The host runs the game and sends the state of play to each guest over TCP port 47800; while it
-is taking pilots it announces itself on UDP port 47801. A guest does not wait for the host's word
-to see its own controls take hold: it flies the game on from each state it is sent. macOS may ask
-each player to allow local network access or incoming connections the first time. All players
-need the same build, and it is meant for a local network, not the internet. macOS and Linux only.
+The host runs the game. Guests gather over TCP port 47800, and while the host is taking pilots it
+announces itself on UDP port 47801. The game itself goes in small UDP packets on port 47800, one
+each way a frame (60 a second): the guest's controls up, about 75 bytes, and the state of play
+down, a few hundred bytes as a rule, since only what has changed is sent. A lost packet is made
+up for by the next one, so nothing waits to be sent again. A guest does not wait for the host's
+word to see its own controls take hold: it flies the game on from each state it is sent. macOS
+and Windows may ask whether the game may accept incoming connections; say yes. All players
+need the same build, and it is meant for a local network, not the internet. Macs, Windows and
+Linux machines can play together. `./wings --netlog` prints the traffic once a second: frames,
+states received, bytes sent and the delay.
 
 ## Code
 

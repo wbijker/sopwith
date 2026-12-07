@@ -1,6 +1,7 @@
 #include "game.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -670,6 +671,7 @@ static void TestNetwork(void) {
     float off = 0, offOther = 0;
     /* A guest always works from a state one frame old, as it would with a real line between
        them, so its own flying-on is what has to keep its plane where the host will put it. */
+    unsigned long sentBefore = net_sent(host), upBefore = net_sent(guest[0]);
     for (int f = 0; f < 300; f++) {
         for (int k = 0; k < 2; k++) {   /* the first climbs away shooting; the second only opens the throttle a little later */
             Input mine = { .throttle = 1, .fire = k == 0, .pitch = k == 0 && f > 100 && f < 120, .bomb = k == 0 && f == 280 };
@@ -685,6 +687,7 @@ static void TestNetwork(void) {
         net_poll(host);
         net_recv_input(host, ins, DT);
         game_update(&g, ins, DT);
+        if (f == 150 || f == 270) game_explode(&g, g.pilots[1].plane.x, g.pilots[1].plane.y + 200, 1);       /* smoke and sparks to send */
         net_send_state(host, &g, ins);
         g.sfx = 0;
         for (int k = 0; k < 2 && got[k]; k++)
@@ -695,6 +698,9 @@ static void TestNetwork(void) {
         usleep(500);
     }
     for (int i = 0; i < 20; i++) { net_poll(host); for (int k = 0; k < 2; k++) { net_poll(guest[k]); net_recv_state(guest[k], &seen[k]); } usleep(1000); }
+    float down = (net_sent(host) - sentBefore) / 600.0f, up = (net_sent(guest[0]) - upBefore) / 300.0f;
+    printf("network: %.0f bytes a state to each guest, %.0f bytes a frame of controls\n", down, up);
+    CHECK(down < 500 && up < 100, "the packets should stay small (%.0f bytes down, %.0f up)", down, up);
     CHECK(got[0] > 250 && got[1] > 250, "the guests should get the state nearly every frame (got %d and %d of 300)", got[0], got[1]);
     CHECK(g.pilots[1].plane.speed > 100 && !g.pilots[1].plane.grounded && g.pilots[1].ammo < AMMO_MAX && g.pilots[1].bombsLeft < BOMBS_MAX,
           "the first guest's controls should fly the second plane on the host");
@@ -712,13 +718,17 @@ static void TestNetwork(void) {
         for (int i = 0; i < MAX_PARTS; i++) { live[0] += g.parts[i].life > 0; live[1] += seen[k].parts[i].life > 0; }
         bool same = memcmp(g.pilots, seen[k].pilots, offsetof(Game, bullets) - offsetof(Game, pilots)) == 0 && memcmp(g.bombs, seen[k].bombs, sizeof g.bombs) == 0;
         int shots = 0;
-        for (int i = 0; i < MAX_BULLETS; i++) {                 /* only the shots in the air are sent */
+        float out = 0;
+        for (int i = 0; i < MAX_BULLETS; i++) {                 /* only the shots in the air are sent, and those rounded off */
             const Bullet *a = &g.bullets[i], *b = &seen[k].bullets[i];
-            if (a->live != b->live || (a->live && memcmp(a, b, sizeof *a) != 0)) same = false;
+            if (a->live != b->live || (a->live && (a->hostile != b->hostile || a->owner != b->owner))) same = false;
+            if (a->live && b->live) out = fmaxf(out, fmaxf(hypotf(a->x - b->x, a->y - b->y), hypotf(a->vx - b->vx, a->vy - b->vy)));
             shots += a->live;
         }
-        CHECK(same && shots > 0 && seen[k].time == g.time && seen[k].rng == g.rng && seen[k].score == g.score && live[0] == live[1],
-              "guest %d's copy of the game should match the host's", k + 1);
+        CHECK(same && shots > 0 && out < 0.3f && seen[k].time == g.time && seen[k].rng == g.rng && seen[k].score == g.score,
+              "guest %d's copy of the game should match the host's (shots %d, %.2f out)", k + 1, shots, out);
+        /* the smoke and sparks are sent once and moved on at each end */
+        CHECK(live[0] > 0 && abs(live[0] - live[1]) <= 3 + live[0] / 10, "guest %d should have the host's particles (%d against %d)", k + 1, live[1], live[0]);
         CHECK(seen[k].sfx & SFX_GUN, "sounds should reach guest %d", k + 1);
         CHECK(net_me(guest[k]) == k + 1, "guest %d should know which pilot it is (%d)", k + 1, net_me(guest[k]));
     }

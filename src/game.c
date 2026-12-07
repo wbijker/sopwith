@@ -307,9 +307,10 @@ static void UpdateBombs(Game *g, float dt) {
     }
 }
 
-static void UpdateParticles(Game *g, float dt) {
+/* Also how a network guest moves the host's particles on between one state and the next. */
+void game_step_parts(Particle *parts, float dt) {
     for (int i = 0; i < MAX_PARTS; i++) {
-        Particle *p = &g->parts[i];
+        Particle *p = &parts[i];
         if (p->life <= 0) continue;
         p->life -= dt;
         p->x += p->vx * dt;
@@ -516,5 +517,5 @@ void game_update(Game *g, const Input in[MAX_PILOTS], float dt) {
     birds_update(g);
     UpdateBullets(g, dt);
     UpdateBombs(g, dt);
-    UpdateParticles(g, dt);
+    game_step_parts(g->parts, dt);
 }

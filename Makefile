@@ -30,8 +30,9 @@ assets/icon.png: | wings
 	./wings --icon $@
 
 # Release builds, each in its own folder under dist/. `make build` builds both Mac apps;
-# `make build macos:silicon` or `make build macos:intel` builds just that one.
-ifeq ($(filter macos:%,$(MAKECMDGOALS)),)
+# `make build macos:silicon` or `make build macos:intel` builds just that one, and
+# `make build windows` (or `make windows`) the Windows program.
+ifeq ($(filter macos:% windows,$(MAKECMDGOALS)),)
 build: macos-silicon macos-intel
 else
 build:
@@ -43,6 +44,10 @@ endif
 macos-silicon macos-intel: wings assets/icon.png
 	./packaging/make_app.sh $(subst macos-,,$@)
 
+# A 64-bit Windows program, cross-compiled with mingw-w64 (packaging/make_windows.sh).
+windows: assets/icon.png
+	./packaging/make_windows.sh
+
 # the names as typed (make 3.81 only copes with a colon in a target when it is spelt out like this)
 macos\:silicon: macos-silicon
 macos\:intel: macos-intel
@@ -50,4 +55,4 @@ macos\:intel: macos-intel
 clean:
 	rm -rf wings dist
 
-.PHONY: run test build macos-silicon macos-intel macos\:silicon macos\:intel clean
+.PHONY: run test build windows macos-silicon macos-intel macos\:silicon macos\:intel clean

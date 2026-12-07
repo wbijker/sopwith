@@ -168,6 +168,7 @@ float game_rnd(Game *g);
 void game_fire_gun(Game *g, const Plane *p, bool hostile);
 int  game_max_hp(const Game *g);
 void game_explode(Game *g, float x, float y, float size);
+void game_step_parts(Particle *parts, float dt);
 
 /* ---------- birds (birds.c) ---------- */
 #define MAX_FLOCKS 5
@@ -199,6 +200,7 @@ bool  net_join(Net *n, const char *ip);
 void  net_poll(Net *n);
 bool  net_ready(const Net *n);                          /* guest: connected and talking */
 int   net_me(const Net *n);                             /* guest: which pilot it is */
+unsigned long net_sent(const Net *n);                   /* bytes of game packets sent so far */
 int   net_ping(const Net *n);                           /* milliseconds there and back, or -1 if not known */
 int   net_pilots(const Net *n);                         /* guest: how many pilots the host has, itself included */
 bool  net_failed(const Net *n);

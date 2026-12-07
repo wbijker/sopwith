@@ -4,6 +4,7 @@ wings
 *.png
 .DS_Store
 highscore.dat
+controls.dat
 !docs/*.png
 !assets/*.png
 dist/

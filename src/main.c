@@ -136,12 +136,16 @@ int main(int argc, char **argv) {
        to a network game's host and join screens without the menu */
     int shotFrames = 300;
     const char *shot = NULL, *joinTo = NULL;
-    bool hostNow = false;
+    bool hostNow = false, netlog = false;       /* --netlog prints the network traffic once a second */
+    double logAt = 0;
+    unsigned long logSent = 0;
+    int logStates = 0, logFrames = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--shot") == 0 && i + 1 < argc) {
             shot = argv[++i];
             if (i + 1 < argc && atoi(argv[i + 1]) > 0) shotFrames = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--host") == 0) hostNow = true;
+        else if (strcmp(argv[i], "--netlog") == 0) netlog = true;
         else if (strcmp(argv[i], "--join") == 0 && i + 1 < argc) joinTo = argv[++i];
     }
     bool iconMode = argc > 2 && strcmp(argv[1], "--icon") == 0;    /* draw the app icon and quit */
@@ -228,7 +232,9 @@ int main(int argc, char **argv) {
                there through the frames the host has yet to hear about */
             Input in = shot ? DemoInput(frame, net_me(net)) : ReadInput(&game.pilots[net_me(net)].plane);
             net_send_input(net, &in, dt);
-            net_predict(net, &game, net_recv_state(net, &game));
+            bool fresh = net_recv_state(net, &game);
+            logStates += fresh;
+            net_predict(net, &game, fresh);
             game_camera(&game, net_me(net), dt);
             if (net_dropped(net)) ToMenu("The host has left the game.");
             else if (IsKeyPressed(KEY_ESCAPE)) ToMenu("");
@@ -252,6 +258,14 @@ int main(int argc, char **argv) {
                 game_camera(&game, 0, dt);
             }
             if (net) net_send_state(net, &game, ins);           /* every frame, so the guests see a game over too */
+        }
+        logFrames++;
+        if (netlog && net && GetTime() - logAt >= 1) {
+            printf("%s: %d frames, %d states in, %lu bytes out, delay %d ms\n", role == GUEST ? "guest" : "host", logFrames, logStates, net_sent(net) - logSent, net_ping(net));
+            fflush(stdout);
+            logAt = GetTime();
+            logSent = net_sent(net);
+            logStates = logFrames = 0;
         }
         int me = role == GUEST && net ? net_me(net) : 0;
         sound_frame(&game, me, screen == SCR_PLAY && !paused && game.state != ST_OVER);
