@@ -78,7 +78,7 @@ static void Build(World *w, int level, float scale, float chop) {
     float hy = first ? 70 : 60 + (float)Roll(&r, 40);
     w->homeX = hx;
     w->homeY = hy;
-    w->stripHalf = 210 - 9 * hard;
+    w->stripHalf = 300 - 9 * hard;                              /* room for five planes to land and stand, even on the last */
 
     /* three big hills, somewhere new each level */
     float hillX[3] = { 3100, 6300, 8300 }, hillH[3] = { 150, 110, 90 }, hillW[3] = { 420, 520, 300 };

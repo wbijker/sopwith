@@ -13,10 +13,12 @@
 #define ACCEL      90.0f
 #define DRAG       50.0f
 #define V_TAKEOFF  105.0f
-#define LAND_NOSE  0.55f                /* sine of the steepest nose angle the wheels will take */
+#define LAND_NOSE  0.40f                /* sine of the steepest nose angle the wheels will take */
 #define LAND_SPEED 200.0f               /* faster than this, or sinking faster than LAND_SINK, it bounces */
-#define LAND_SINK  95.0f
-#define HARD_SINK  190.0f               /* and sinking faster than this nothing saves it */
+#define LAND_SINK  35.0f
+/* The undercarriage stands a drop of half the plane's own height, about 15 units, and no more:
+   that is hitting the ground at sqrt(2 x GRAVITY x 15). Sinking faster than this nothing saves it. */
+#define HARD_SINK  67.0f
 #define ROLL_OFF   90.0f                /* rolling off the airfield slower than this, it just stops */
 #define ROCKS_KEEP 0.62f                /* and what rocks leave */
 #define BOUNCE_KEEP 0.8f                /* the share of its speed a bounce leaves */
@@ -34,7 +36,14 @@ float angdiff(float to, float from) {
 /* Wheels are under the plane when it is the right way up for the way it faces. */
 bool plane_upright(const Plane *p) { return cosf(p->angle) * (p->flipped ? -1 : 1) > 0; }
 
+void plane_flip(Plane *p, bool flipped) {
+    if (p->flipped == flipped) return;
+    p->flipped = flipped;
+    p->roll = ROLL_TIME - p->roll;      /* one flipped back half way over rolls back from there */
+}
+
 int plane_step(Plane *p, const World *w, PlaneCtl c, bool engine, float dt) {
+    if (p->roll > 0) p->roll = fmaxf(0, p->roll - dt);
     p->throttle = clampf(p->throttle + c.throttle * 0.8f * dt, 0, 1);
     static const float power[4] = { 1, 0.72f, 0.48f, 0 };       /* what is left of the engine after each bird */
     float target = engine ? p->throttle * V_MAX * power[p->engineHits < 3 ? p->engineHits : 3] : 0;
@@ -65,7 +74,7 @@ int plane_step(Plane *p, const World *w, PlaneCtl c, bool engine, float dt) {
         return EV_NONE;
     }
 
-    if (c.flip) p->flipped = !p->flipped;
+    if (c.flip) plane_flip(p, !p->flipped);
     if (p->stalled) {
         float d = angdiff(-PI / 2, p->angle);                   /* the nose falls */
         p->angle += clampf(d, -1.8f * dt, 1.8f * dt);

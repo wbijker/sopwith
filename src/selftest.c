@@ -32,37 +32,14 @@ static void TestEnemiesStayAirborne(void) {
     }
 }
 
-/* The autopilot must get the plane down in one piece from anywhere, facing any way. */
-static void TestAutopilot(void) {
-    static const float starts[][4] = {      /* x, height above ground, heading, speed */
-        { 3000, 400, 0, 220 }, { 3000, 250, PI, 220 }, { 120, 300, 0, 200 }, { 120, 300, PI, 200 },
-        { 700, 420, 0, 200 },  { 700, 150, PI, 160 },  { 1000, 120, PI, 150 }, { 400, 120, 0, 150 },
-        { 9400, 500, 0, 250 }, { 1300, 200, 1.2f, 180 }, { 560, 60, 0, 130 },  { 5000, 300, -0.5f, 250 },
-    };
-    for (int i = 0; i < 8 * 12; i++) {
-        int round = 1 + i / 12;                                 /* and again over each rougher country */
-        game_new(&g, 1);
-        game_start_round(&g, round);
-        g.numEnemies = 0;
-        g.birds = 0;
-        for (int k = 0; k < MAX_TARGETS; k++) g.targets[k].alive = false;       /* no guns: this is about the flying */
-        Plane *p = &ME.plane;
-        p->grounded = false;
-        p->x = starts[i % 12][0];
-        p->y = world_height(&g.world, p->x) + starts[i % 12][1];
-        p->angle = starts[i % 12][2];
-        p->flipped = cosf(p->angle) < 0;
-        p->speed = starts[i % 12][3];
-        p->throttle = 0.8f;
-        int lives = ME.lives, f;
-        for (f = 0; f < 60 * 120; f++) {
-            ME.fuel = FUEL_MAX;
-            Step((Input){ .home = f == 0 });
-            if (ME.lives < lives || (p->grounded && p->speed < 1)) break;
-        }
-        CHECK(ME.lives == lives && p->grounded && p->speed < 1, "autopilot case %d, round %d: %s at x=%.0f after %.1fs",
-              i % 12, round, ME.lives < lives ? ME.msg : "never landed", p->x, f / 60.0f);
-    }
+/* Set a plane down on the runway, stopped, as after a good landing. */
+static void Park(Pilot *pl) {
+    Plane *p = &pl->plane;
+    p->grounded = true;
+    p->stalled = p->flipped = false;
+    p->x = g.world.homeX;
+    p->y = g.world.homeY + WHEEL;
+    p->angle = p->speed = p->throttle = 0;
 }
 
 static void Run(Input in, float secs) {
@@ -178,6 +155,23 @@ static void TestLanding(void) {
     lives = ME.lives;
     Run((Input){ 0 }, 1);
     CHECK(ME.lives == lives - 1, "diving onto the runway should crash");
+    /* the wheels stand a drop of half the plane's height and no more: coming down faster than that is a crash, however flat the nose */
+    p = Airborne(600, 0, -0.36f, 200);
+    p->y = w->homeY + WHEEL + 6;
+    lives = ME.lives;
+    Run((Input){ 0 }, 1);
+    CHECK(ME.lives == lives - 1, "sinking onto the runway faster than a half-height drop should crash");
+    /* a firm arrival inside that only bounces */
+    p = Airborne(600, 0, -0.30f, 170);
+    p->y = w->homeY + WHEEL + 4;
+    lives = ME.lives;
+    Run((Input){ 0 }, 0.3f);
+    CHECK(ME.lives == lives && p->alive && !p->grounded && strcmp(ME.msg, "BOUNCED") == 0, "a firm touch inside that should bounce (%s)", ME.msg);
+    /* and a gentle one lands */
+    p = Airborne(600, 0, -0.15f, 150);
+    p->y = w->homeY + WHEEL + 3;
+    Run((Input){ .throttle = -1 }, 0.3f);
+    CHECK(p->alive && p->grounded, "a gentle touch should land (%s)", ME.msg);
     /* too steep */
     p = Airborne(600, 0, -0.7f, 130);
     p->y = w->homeY + WHEEL + 20;
@@ -272,6 +266,7 @@ static void TestWeapons(void) {
 
     /* an enemy's shot falls as it flies, and comes down long before the edge of the world */
     p = Airborne(1000, 900, 0, 200);                                /* well out of the way */
+    for (int k = 0; k < MAX_TARGETS; k++) g.targets[k].alive = false;       /* no guns to put shells of their own in the air */
     memset(g.bullets, 0, sizeof g.bullets);
     float by = world_height(&g.world, 4000) + 600;
     g.bullets[0] = (Bullet){ 4000, by, ENEMY_BULLET_V, 0, true, true };
@@ -279,6 +274,33 @@ static void TestWeapons(void) {
     CHECK(g.bullets[0].live && g.bullets[0].y < by - 50 && g.bullets[0].vy < -100, "an enemy bullet should be falling after a second");
     Run((Input){ .pitch = 0.2f }, 5);
     CHECK(!g.bullets[0].live, "an enemy bullet should have come down within six seconds");
+
+    /* a tank's shell is slower than a plane's shot but falls less, so it still reaches a plane at the edge of the gun's range */
+    {
+        p = Airborne(1000, 900, 0, 200);
+        memset(g.bullets, 0, sizeof g.bullets);
+        Target *tank = NULL;
+        for (int k = 0; k < g.world.numTargets; k++) { if (g.targets[k].kind == T_TANK && !tank) tank = &g.targets[k]; else g.targets[k].alive = false; }
+        bool fired = false, near = false;
+        float fast = 0;
+        for (int f = 0; f < 60 * 8 && tank; f++) {
+            p->x = tank->x + 480; p->y = tank->y + 470; p->angle = 0; p->speed = 0.01f; p->stalled = false; p->hp = 99;     /* held still, 670 away */
+            ME.fuel = FUEL_MAX; g.birds = 0;
+            Input none[MAX_PILOTS] = { { 0 } };
+            float px = p->x, py = p->y;
+            game_update(&g, none, DT);
+            for (int i = 0; i < MAX_BULLETS; i++) {
+                const Bullet *b = &g.bullets[i];
+                if (!b->live) continue;
+                fired = true;
+                fast = fmaxf(fast, hypotf(b->vx, b->vy));
+                if (hypotf(b->x - px, b->y - py) < 40) near = true;
+            }
+            if (p->hp < 99) near = true;
+        }
+        CHECK(tank && fired && fast < ENEMY_BULLET_V && fast > 200, "a tank's shell should be slower than a plane's shot (%.0f)", fast);
+        CHECK(near, "and still carry to a plane near the edge of its range");
+    }
 
     /* clearing every target wins the round, but the next waits until the plane is home and stopped */
     p = Airborne(3000, 400, PI, 200);
@@ -288,7 +310,7 @@ static void TestWeapons(void) {
     g.targetsLeft = 0;
     for (int f = 0; f < 60 * 8; f++) { ME.fuel = FUEL_MAX; g.birds = 0; Step((Input){ 0 }); }
     CHECK(g.round == 1 && g.cleared && g.score == 500 && p->alive, "the round should not move on with the plane still up (round=%d score=%d)", g.round, g.score);
-    Step((Input){ .home = true });
+    Park(&ME);
     float dark = 0;
     for (int f = 0; f < 60 * 90 && g.round == 1; f++) { ME.fuel = FUEL_MAX; g.birds = 0; dark = g.fade; Step((Input){ 0 }); }
     CHECK(dark > 0.95f && g.fade == 1, "the view should have faded right out before the landscape changed (%.2f, %.2f)", dark, g.fade);
@@ -349,6 +371,39 @@ static void TestWeapons(void) {
         for (int i = 0; i < MAX_ENEMIES; i++) flying += g.enemies[i].alive;
         CHECK(g.numEnemies == want[r - 1] && flying == want[r - 1], "round %d should have %d enemy planes, has %d", r, want[r - 1], flying);
     }
+}
+
+/* A downed enemy plane is gone for the rest of the round, and a live one fires at most once
+   every three seconds however good its aim. */
+static void TestEnemyLimits(void) {
+    game_new(&g, 1);
+    game_start_round(&g, 5);
+    CHECK(g.numEnemies == 2, "round 5 should have two enemy planes");
+    enemy_kill(&g, &g.enemies[0], true);
+    for (int f = 0; f < 60 * 30; f++) Step((Input){ 0 });
+    CHECK(!g.enemies[0].alive, "an enemy plane that was shot down should stay down");
+    game_start_round(&g, 6);
+    CHECK(g.enemies[0].alive && g.enemies[1].alive, "the next round should bring its enemy planes afresh");
+
+    enemy_kill(&g, &g.enemies[1], false);
+    Plane *e = &g.enemies[0], *p = &g.pilots[0].plane;
+    float x = g.world.homeX + 2500, y = world_height(&g.world, x) + 900, last = -100, gap = 100;
+    int shots = 0;
+    for (int f = 0; f < 60 * 20; f++) {
+        /* held nose to tail, the enemy dead astern and in range */
+        e->x = x; e->y = y; e->angle = 0; e->speed = 190; e->hp = 2;
+        p->x = x + 300; p->y = y; p->angle = 0; p->speed = 0; p->grounded = false; p->alive = true; p->hp = 5;
+        g.pilots[0].fuel = 100;
+        float cd = e->fireCd;
+        Step((Input){ 0 });
+        if (!e->alive || g.state != ST_PLAY) break;
+        if (e->fireCd > cd) {
+            if (shots++ && f / 60.0f - last < gap) gap = f / 60.0f - last;
+            last = f / 60.0f;
+        }
+    }
+    CHECK(shots >= 4 && shots <= 7, "an enemy with a clear shot for 20 seconds should fire about six times, fired %d", shots);
+    CHECK(gap > 2.95f, "enemy shots should be three seconds apart, were %.2f", gap);
 }
 
 static void TestHazards(void) {
@@ -442,6 +497,7 @@ static void TestHazards(void) {
 
 /* Two players share the sky: each has their own plane, stores and lives. */
 static void TestTwoPilots(void) {
+    Input idle0[MAX_PILOTS] = { { 0 } };
     game_new(&g, 2);
     Pilot *a = &g.pilots[0], *b = &g.pilots[1];
     CHECK(a->active && b->active && fabsf(a->plane.x - b->plane.x) > 40, "two pilots should start apart on the runway");
@@ -488,17 +544,68 @@ static void TestTwoPilots(void) {
         CHECK(up == MAX_PILOTS, "all four should take off from round %d's runway (%d did)", level, up);
     }
 
+    /* players can shoot each other down, and fly into each other; a plane on the ground is safe from both */
+    game_new(&g, 2);
+    a = &g.pilots[0]; b = &g.pilots[1];
+    Input fire[MAX_PILOTS] = { { .fire = true } };
+    for (int k = 0; k < 2; k++) {       /* the second in front of the first's gun: in the air, then both standing on the runway */
+        Plane *q = &a->plane;
+        int lives = b->lives;
+        if (k == 0) { q->grounded = false; q->x = 3000; q->y = 700; q->angle = 0; q->speed = 200; q->throttle = 0.8f; b->plane = *q; }
+        else { Park(a); Park(b); q->x -= 100; }
+        for (int f = 0; f < 50; f++) {
+            g.birds = 0;
+            if (k == 0) { b->plane.x = q->x + 150; b->plane.y = q->y; }
+            game_update(&g, fire, DT);
+        }
+        if (k == 0) CHECK(!b->plane.alive && b->lives == lives - 1 && a->plane.alive && a->plane.hp == game_max_hp(&g), "a player's gun should shoot another player down, and not the one firing");
+        else CHECK(a->ammo < AMMO_MAX && b->plane.alive && b->plane.hp == game_max_hp(&g) && b->lives == lives, "a plane on the ground should be safe from its own side's guns");
+        game_new(&g, 2);
+    }
+    for (int k = 0; k < 2; k++) {       /* one flying into the other: in the air, then low over it on the runway */
+        Plane *q = &a->plane;
+        if (k == 0) { q->grounded = false; q->x = 3000; q->y = 700; q->angle = 0; q->speed = 200; q->throttle = 0.8f; b->plane = *q; b->plane.x += 10; }
+        else { Park(b); q->grounded = false; q->x = b->plane.x - 8; q->y = b->plane.y + 12; q->angle = 0; q->speed = 200; q->throttle = 0.8f; }
+        game_update(&g, idle0, DT);
+        if (k == 0) CHECK(!a->plane.alive && !b->plane.alive && a->lives == 2 && b->lives == 2 && strcmp(a->msg, "COLLISION") == 0, "two players meeting in the air should both be lost");
+        else CHECK(a->plane.alive && !a->plane.grounded && b->plane.alive, "a plane on the ground should not be collided with");
+        game_new(&g, 2);
+    }
+
+    /* the nose answers the same way whichever way up the plane is (swapping the keys when flipped is the keyboard's business); and a flip is seen to take a moment */
+    game_new(&g, 1);
+    for (int k = 0; k < 2; k++) {
+        Plane *q = &a->plane;
+        q->grounded = false; q->x = 3000; q->y = 700; q->angle = 0; q->speed = 200; q->throttle = 0.8f; q->flipped = k == 1; q->roll = 0;
+        Input up[MAX_PILOTS] = { { .pitch = 1 } };
+        for (int f = 0; f < 10; f++) game_update(&g, up, DT);
+        CHECK(q->angle > 0.2f, "pitch should turn a plane counter-clockwise %s (%.2f)", k ? "flipped" : "the right way up", q->angle);
+    }
+    Input flip[MAX_PILOTS] = { { .flip = true } };
+    bool was = a->plane.flipped;
+    game_update(&g, flip, DT);
+    CHECK(a->plane.flipped != was && a->plane.roll > ROLL_TIME * 0.8f, "a flip should take hold at once and start the plane rolling over");
+    for (int f = 0; f < 30; f++) game_update(&g, idle0, DT);
+    CHECK(a->plane.flipped != was && a->plane.roll == 0, "and the roll should be over in half a second");
+
+    /* five planes can stand on the shortest runway with room to spare */
+    for (int level = 1; level <= LEVELS; level++) {
+        static World w;
+        world_init(&w, level);
+        CHECK(w.stripHalf * 2 >= 5 * 60 + 150 && w.homeX - w.stripHalf > 100, "round %d's runway should take five planes (%.0f long)", level, w.stripHalf * 2);
+    }
+
     /* with the round won, it takes both of them on the ground to start the next */
     game_new(&g, 2);
     for (int i = 0; i < g.world.numTargets; i++) g.targets[i].alive = false;
     g.targetsLeft = 0;
     g.pilots[1].plane.grounded = false;
     g.pilots[1].plane.x = 3000; g.pilots[1].plane.y = 700; g.pilots[1].plane.speed = 200; g.pilots[1].plane.throttle = 0.8f;
-    Input idle[MAX_PILOTS] = { { 0 }, { 0 } }, home[MAX_PILOTS] = { { 0 }, { .home = true } };
+    Input idle[MAX_PILOTS] = { { 0 }, { 0 } };
     for (int f = 0; f < 60 * 6; f++) { g.birds = 0; g.pilots[1].fuel = FUEL_MAX; game_update(&g, idle, DT); }
     CHECK(g.round == 1 && strcmp(g.pilots[0].msg, "WAITING FOR YOUR WINGMAN TO LAND") == 0 && strcmp(g.pilots[1].msg, "LAND TO START THE NEXT ROUND") == 0,
           "one pilot down is not enough to start the next round (round %d, '%s', '%s')", g.round, g.pilots[0].msg, g.pilots[1].msg);
-    game_update(&g, home, DT);
+    Park(&g.pilots[1]);
     for (int f = 0; f < 60 * 90 && g.round == 1; f++) { g.birds = 0; g.pilots[1].fuel = FUEL_MAX; game_update(&g, idle, DT); }
     CHECK(g.round == 2 && g.pilots[1].plane.grounded && g.pilots[1].plane.alive, "both down should start it (round %d)", g.round);
 }
@@ -566,7 +673,7 @@ static void TestNetwork(void) {
     for (int f = 0; f < 300; f++) {
         for (int k = 0; k < 2; k++) {   /* the first climbs away shooting; the second only opens the throttle a little later */
             Input mine = { .throttle = 1, .fire = k == 0, .pitch = k == 0 && f > 100 && f < 120, .bomb = k == 0 && f == 280 };
-            if (k == 1 && f < 60) mine = (Input){ 0 };
+            if (k == 1 && f < 180) mine = (Input){ 0 };
             net_poll(guest[k]);
             net_send_input(guest[k], &mine, DT);
             bool fresh = net_recv_state(guest[k], &seen[k]);
@@ -591,12 +698,15 @@ static void TestNetwork(void) {
     CHECK(got[0] > 250 && got[1] > 250, "the guests should get the state nearly every frame (got %d and %d of 300)", got[0], got[1]);
     CHECK(g.pilots[1].plane.speed > 100 && !g.pilots[1].plane.grounded && g.pilots[1].ammo < AMMO_MAX && g.pilots[1].bombsLeft < BOMBS_MAX,
           "the first guest's controls should fly the second plane on the host");
-    CHECK(g.pilots[2].plane.speed > 100 && g.pilots[2].plane.grounded && g.pilots[2].ammo == AMMO_MAX && g.pilots[2].plane.x < g.pilots[1].plane.x,
-          "the second guest's controls should work the third plane, and only that");
+    CHECK(g.pilots[2].plane.speed > 60 && g.pilots[2].plane.grounded && g.pilots[2].plane.alive && g.pilots[2].ammo == AMMO_MAX && g.pilots[2].plane.x < g.pilots[1].plane.x,
+          "the second guest's controls should work the third plane, and only that (speed %.0f, grounded %d, alive %d, ammo %d, x %.0f against %.0f, '%s')",
+          g.pilots[2].plane.speed, g.pilots[2].plane.grounded, g.pilots[2].plane.alive, g.pilots[2].ammo, g.pilots[2].plane.x, g.pilots[1].plane.x, g.pilots[2].msg);
     CHECK(g.pilots[0].plane.speed == 0 && !g.pilots[3].active, "the host's own plane should not have moved, and there is no fourth");
     CHECK(off < 1, "flying on from an old state, a guest should have its plane where the host does (%.1f out)", off);
     /* the other guest's it can only guess at, from what they were holding when the state was sent */
     CHECK(offOther < 5, "and the other guest's plane close to it (%.1f out)", offOther);
+    CHECK(net_ping(guest[0]) >= 0 && net_ping(guest[0]) < 500 && net_ping(host) >= net_ping(guest[0]) - 50 && net_ping(host) < 500,
+          "both ends should know the delay on the line (guest %d ms, host %d ms)", net_ping(guest[0]), net_ping(host));
     for (int k = 0; k < 2; k++) {
         int live[2] = { 0, 0 };
         for (int i = 0; i < MAX_PARTS; i++) { live[0] += g.parts[i].life > 0; live[1] += seen[k].parts[i].life > 0; }
@@ -655,9 +765,9 @@ int selftest(void) {
     TestLanding();
     TestWeapons();
     TestHazards();
-    TestAutopilot();
     TestEnemiesStayAirborne();
+    TestEnemyLimits();
     if (fails) { printf("selftest: %d FAILED\n", fails); return 1; }
-    printf("selftest OK: flight, landing, weapons, rounds, lakes, ships, rocks, birds, autopilot, enemy patrols, two pilots, network\n");
+    printf("selftest OK: flight, landing, weapons, rounds, lakes, ships, rocks, birds, enemy patrols, two pilots, network\n");
     return 0;
 }

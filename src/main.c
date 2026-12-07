@@ -53,18 +53,39 @@ static void ToMenu(const char *why) {
     notice = why;
 }
 
-/* The best score, kept in a small file: on a Mac in the user's Application Support folder (an
-   app bundle must not be written into), elsewhere beside the program. */
+/* The best score and the choice of controls are kept in small files: on a Mac in the user's
+   Application Support folder (an app bundle must not be written into), elsewhere beside the program. */
 static int best;
-static const char *BestPath(void) {
+static const char *DataPath(const char *name) {
 #ifdef __APPLE__
     const char *home = getenv("HOME");
     if (home) {
         const char *dir = TextFormat("%s/Library/Application Support/Canvas Wings", home);
-        if (DirectoryExists(dir) || MakeDirectory(dir) == 0) return TextFormat("%s/highscore.dat", dir);
+        if (DirectoryExists(dir) || MakeDirectory(dir) == 0) return TextFormat("%s/%s", dir, name);
     }
 #endif
-    return TextFormat("%shighscore.dat", GetApplicationDirectory());
+    return TextFormat("%s%s", GetApplicationDirectory(), name);
+}
+static const char *BestPath(void) { return DataPath("highscore.dat"); }
+
+/* Two ways the nose keys can work, chosen on the menu with C and remembered. Easy: comma always
+   turns the nose counter-clockwise and slash clockwise, whichever way up the plane is. Advanced:
+   comma pulls the nose towards the top wing, as a stick does, so with the plane flipped over the
+   two keys turn it the other way. Each player has their own choice: it only changes what their
+   keys ask for. */
+static bool advanced = true;
+static void LoadControls(void) {
+    FILE *f = fopen(DataPath("controls.dat"), "r");
+    int v = 0;
+    if (!f) return;
+    if (fscanf(f, "%d", &v) == 1) advanced = v != 0;
+    fclose(f);
+}
+static void SaveControls(void) {
+    FILE *f = fopen(DataPath("controls.dat"), "w");
+    if (!f) return;
+    fprintf(f, "%d\n", advanced ? 1 : 0);
+    fclose(f);
 }
 static void LoadBest(void) {
     FILE *f = fopen(BestPath(), "r");
@@ -81,15 +102,16 @@ static void NoteScore(void) {            /* only games flown alone count */
     fclose(f);
 }
 
-/* comma and slash rotate the nose, X and Z work the throttle; the arrow keys do the same */
-static Input ReadInput(void) {
+/* comma and slash rotate the nose, X and Z work the throttle; the arrow keys do the same.
+   `mine` is the player's own plane, for the advanced controls to know which way up it is. */
+static Input ReadInput(const Plane *mine) {
     Input in = { 0 };
     in.pitch = ((IsKeyDown(KEY_COMMA) || IsKeyDown(KEY_LEFT)) ? 1 : 0) - ((IsKeyDown(KEY_SLASH) || IsKeyDown(KEY_RIGHT)) ? 1 : 0);
+    if (advanced && mine->flipped) in.pitch = -in.pitch;
     in.throttle = ((IsKeyDown(KEY_X) || IsKeyDown(KEY_UP)) ? 1 : 0) - ((IsKeyDown(KEY_Z) || IsKeyDown(KEY_DOWN)) ? 1 : 0);
     in.flip = IsKeyPressed(KEY_PERIOD);
     in.fire = IsKeyDown(KEY_SPACE);
     in.bomb = IsKeyPressed(KEY_B);
-    in.home = IsKeyPressed(KEY_H);
     return in;
 }
 
@@ -133,6 +155,7 @@ int main(int argc, char **argv) {
     if (!shot) screen_toggle();                  /* start full screen; F switches; pictures keep the 1280x720 window */
     if (!shot) sound_init();
     LoadBest();
+    LoadControls();
     game_new(&game, 1);
     if (hostNow) { net = net_host(); screen = SCR_HOST; }
     else if (joinTo) {
@@ -164,6 +187,7 @@ int main(int argc, char **argv) {
             if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) { game_new(&game, 1); screen = SCR_PLAY; notice = ""; }
             else if (IsKeyPressed(KEY_TWO)) { net = net_host(); screen = SCR_HOST; notice = ""; }
             else if (IsKeyPressed(KEY_THREE)) { net = net_guest(); screen = SCR_JOIN; notice = ""; typed[0] = 0; joinSel = 0; }
+            else if (IsKeyPressed(KEY_C)) { advanced = !advanced; SaveControls(); }
             else if (IsKeyPressed(KEY_ESCAPE)) quit = true;
         } else if (screen == SCR_HOST) {
             if (IsKeyPressed(KEY_ESCAPE)) ToMenu("");
@@ -202,7 +226,7 @@ int main(int argc, char **argv) {
         } else if (role == GUEST) {
             /* the host flies the game: send the controls over, take what comes back, and fly on from
                there through the frames the host has yet to hear about */
-            Input in = shot ? DemoInput(frame, net_me(net)) : ReadInput();
+            Input in = shot ? DemoInput(frame, net_me(net)) : ReadInput(&game.pilots[net_me(net)].plane);
             net_send_input(net, &in, dt);
             net_predict(net, &game, net_recv_state(net, &game));
             game_camera(&game, net_me(net), dt);
@@ -222,7 +246,7 @@ int main(int argc, char **argv) {
                 if (IsKeyPressed(KEY_ENTER)) { game_new(&game, net ? net_start(net) : 1); if (!net) role = SOLO; }
             } else if (!paused) {
                 if (net) { net_recv_input(net, remote, dt); memcpy(ins, remote, sizeof ins); }
-                ins[0] = ReadInput();
+                ins[0] = ReadInput(&game.pilots[0].plane);
                 if (shot) { dt = 1 / 60.0f; ins[0] = DemoInput(frame, 0); }
                 game_update(&game, ins, dt);
                 game_camera(&game, 0, dt);
@@ -238,12 +262,13 @@ int main(int argc, char **argv) {
         ClearBackground(BLACK);
         BeginMode2D(cam);
         render_world(&game);
-        if (screen == SCR_MENU) render_menu(best, notice);
+        if (screen == SCR_MENU) render_menu(best, notice, advanced);
         else if (screen == SCR_HOST) render_host(net_local_ip(), net == NULL, guests, numGuests);
         else if (screen == SCR_WAIT) render_wait(net_me(net), net_pilots(net));
         else if (screen == SCR_JOIN) render_join(found, numFound, joinSel, typed, status);
         else {
             render_hud(&game, me, best);
+            render_stats(GetFPS(), net ? net_ping(net) : -1);
             if (game.state == ST_OVER)
                 render_overlay(game.won ? "VICTORY" : "GAME OVER", role == GUEST ? TextFormat("score %d    waiting for the host to start again, Esc to leave", game.score)
                                                           : TextFormat("score %d    Enter to fly again, Esc for the menu", game.score));

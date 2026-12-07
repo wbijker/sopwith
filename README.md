@@ -29,28 +29,40 @@ the round, then fly home: the next round starts only once you have landed and st
 network game once all of you have. The view then fades out and comes up again on the next
 round's map. There are eight rounds, each with a whole map of its own that is the same every time
 you play it, and each harder than the last: higher peaks and more of them, steeper and more
-broken ground, wider lakes, a shorter runway in a tighter valley, more rocks and birds and
+broken ground, wider lakes, a shorter runway in a tighter valley (though always long enough for five planes), more rocks and birds and
 quicker guns. The first two rounds have no enemy planes; one joins in round three and a second in round
-five, and they get sharper each round. Clear the eighth and land to win; the best score is
+five, and they get sharper each round. An enemy plane fires one shot at a time, at most once every
+three seconds, and one you bring down stays down until the next round. Clear the eighth and land to win; the best score is
 saved.
 
 | Key | Action |
 | --- | --- |
-| `,` or Left | Rotate the nose counter-clockwise (nose up when flying right) |
-| `/` or Right | Rotate the nose clockwise |
-| `.` | Flip the plane over; standing still on the ground, turn round |
+| `,` or Left | Pull the nose towards the top wing (counter-clockwise when wheels-down flying right) |
+| `/` or Right | Push the nose the other way |
+| `.` | Flip the plane over (it rolls round in a moment); standing still on the ground, turn round |
 | `X` or Up | More throttle |
 | `Z` or Down | Less throttle |
 | Space | Machine gun |
 | `B` | Drop a bomb |
-| `H` | Autopilot: fly home and land (touch any flight key to take over) |
+| `C` | On the menu: easy or advanced controls |
 | `S` | Sound on or off |
 | `F` | Full screen or a window (the game starts full screen) |
+
+A small counter in the top right corner of the view shows frames a second and, in a network game,
+the delay on the line in milliseconds (for the host, the worst of its guests').
+
+| | |
+| --- | --- |
 | `P` / Esc | Pause / back to the menu |
 
 Things to know:
 
-- You steer by rotating the nose, and the plane goes where it points. Climbing costs speed and
+- You steer by rotating the nose, and the plane goes where it points.
+- There are two ways the nose keys can work; press `C` on the menu to switch, and the choice is
+  remembered. **Easy** never swaps: `,` always turns the nose
+  counter-clockwise and `/` clockwise. **Advanced**, the default, works like a stick: `,` pulls the nose towards the top wing, so
+  with the plane flipped over the two keys swap, and `,` is always nose-up for a plane flying
+  wheels-down, whichever way it faces. In a network game each player uses their own choice. Climbing costs speed and
   diving gives it back.
 - Below the red mark on the speed gauge the plane **stalls**: the nose drops and the controls go
   dead until the dive has rebuilt speed. Near the ground that is a crash.
@@ -61,9 +73,10 @@ Things to know:
   Open ground and hillsides bounce you too, at the cost of one **armour** each time (the bounce
   that takes your last one destroys the plane), as long as you touch wheels-down, shallow to the
   slope and fast enough to keep flying, but you can only land on the airfield: the runway and
-  the level ground just off its ends. The wheels forgive a good deal there, including running
-  out of speed a little above the ground, and rolling slowly off the end only stops you. A steep
-  dive, a stall from any height or wheels-up is still a crash. Stop with the throttle closed and the ground crew refuel,
+  the level ground just off its ends. The wheels stand a drop of about half the plane's
+  own height and no more: come down harder than that, anywhere, and it is a crash, not a bounce.
+  Running out of speed just above the runway still sits you down, and rolling slowly off the end
+  only stops you. A dive, a stall from any real height or wheels-up is a crash. Stop with the throttle closed and the ground crew refuel,
   rearm and repair you.
 - **Lakes** cannot be bounced off or landed on: touch the water and the plane is lost.
 - **Rocks** lie on stretches of open ground. Touch down on them and the plane is flung up
@@ -91,7 +104,9 @@ presses **Enter** to start the game; after that nobody else can join. `./wings -
   colour (the host's teal, then orange, pink and violet in the order the guests joined), and the
   mini-map shows the others as steady dots in those colours.
 - Each pilot has their own fuel, ammunition, bombs, armour and three lives. The score is shared,
-  and the game ends when everyone is out. Your guns cannot hurt the others; your bombs can.
+  and the game ends when everyone is out. Mind the others: your guns and bombs hurt them as they do the
+  enemy, and two of you meeting in the air are both lost. A plane on the ground is safe from
+  the others' guns and from being flown into.
 - If a guest leaves, the rest carry on. If the host leaves, the game ends for the guests.
 - When the game is over the host can start it again with the pilots who are still there.
 - There is no pause in a network game, and it does not count towards the best score.
@@ -107,7 +122,7 @@ need the same build, and it is meant for a local network, not the internet. macO
 | File | What is in it |
 | --- | --- |
 | `src/main.c` | Window, input, menu, host, join and waiting screens, pause, best score |
-| `src/game.c` | Rules: player, shots, bombs, targets, rounds, autopilot |
+| `src/game.c` | Rules: player, shots, bombs, targets, rounds |
 | `src/plane.c` | The flight model shared by the player and the enemy |
 | `src/enemy.c` | Enemy pilots |
 | `src/world.c` | Each round's landscape: hills, lakes, rocks, and where the targets stand |

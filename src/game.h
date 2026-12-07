@@ -57,6 +57,7 @@ float world_rise(const World *w, float x, float dir, float reach);
 
 /* ---------- planes ---------- */
 #define V_MAX  270.0f                   /* level speed at full throttle */
+#define ROLL_TIME 0.4f                  /* how long a plane takes to be seen to roll over */
 #define WHEEL  15.0f                    /* how far the wheels hang below a plane's centre */
 
 typedef struct {
@@ -67,12 +68,14 @@ typedef struct {
     bool  grounded, stalled, alive, isEnemy;
     int   hp;
     int   engineHits;                   /* birds through the engine: each costs power, the third stops it */
-    float fireCd, bombCd, respawn, propPhase;
+    float fireCd, bombCd, propPhase;
     float wobble;                       /* thrown about by rocks: the nose swings and the stick is heavy for this long */
     float hop;                          /* just bounced off the runway: the nose settles by itself for this long */
+    float roll;                         /* just flipped: it is still rolling over, for this much longer (only for show) */
 } Plane;
 
 typedef struct { float pitch, throttle; bool flip; } PlaneCtl;     /* pitch +1 = counter-clockwise */
+void  plane_flip(Plane *p, bool flipped);                /* roll it over, or back */
 enum { EV_NONE, EV_CRASH, EV_LAND, EV_BOUNCE, EV_ROCKS };
 
 float clampf(float v, float lo, float hi);
@@ -82,8 +85,8 @@ int   plane_step(Plane *p, const World *w, PlaneCtl c, bool engine, float dt);
 
 /* What the player is asking for this frame. */
 typedef struct {
-    float pitch, throttle;              /* held: -1..1 */
-    bool  flip, bomb, home;             /* pressed this frame */
+    float pitch, throttle;              /* held: -1..1; pitch +1 turns the nose counter-clockwise */
+    bool  flip, bomb;                   /* pressed this frame */
     bool  fire;                         /* held */
 } Input;
 
@@ -91,6 +94,9 @@ typedef struct {
 #define BULLET_V       640.0f           /* how fast a player's shot leaves the gun */
 #define ENEMY_BULLET_V 440.0f           /* an enemy plane's is slower: there is time to see it coming */
 #define SHOT_G         150.0f           /* enemy shot and shell fall as they fly, and come down in the end */
+#define ENEMY_FIRE_GAP 3.0f             /* seconds an enemy plane waits between one shot and the next */
+#define SHELL_G        70.0f            /* a tank's or a ship's shell is slow but heavy: it falls less, and so carries further */
+#define SHELL          (-2)             /* what a shell has for an owner */
 #define MAX_BULLETS 256                 /* a player's shots fly until they hit something or leave the world */
 #define MAX_BOMBS   8
 #define MAX_PARTS   600
@@ -99,7 +105,7 @@ typedef struct {
 #define FUEL_MAX    100.0f
 #define MAX_ENEMIES 2
 
-typedef struct { float x, y, vx, vy; bool live, hostile; } Bullet;
+typedef struct { float x, y, vx, vy; bool live, hostile; signed char owner; } Bullet;     /* owner: the player who fired it, -1 an enemy plane, SHELL a tank or ship */
 typedef struct { float x, y, vx, vy; bool live; } Bomb;
 enum { P_FIRE, P_SMOKE, P_DEBRIS, P_SPARK, P_SPLASH, P_FEATHER };
 typedef struct { float x, y, vx, vy, life, span, size; int kind; } Particle;
@@ -118,9 +124,6 @@ typedef struct {
     bool  active;                       /* taking part in this game */
     int   ammo, bombsLeft, lives;
     float fuel;
-    bool  autopilot;                    /* H: the plane flies itself home and lands */
-    float apDir;                        /* which way the autopilot is making its approach, +1 or -1 */
-    bool  apOut;                        /* it is flying out to the right first, to come back in lower */
     float deadTimer;                    /* counts down to the respawn after a death */
     float struck;                       /* just hit a bird: the rest of the flock can do no more harm for this long */
     char  msg[48];                      /* banner across this player's view */
@@ -196,6 +199,7 @@ bool  net_join(Net *n, const char *ip);
 void  net_poll(Net *n);
 bool  net_ready(const Net *n);                          /* guest: connected and talking */
 int   net_me(const Net *n);                             /* guest: which pilot it is */
+int   net_ping(const Net *n);                           /* milliseconds there and back, or -1 if not known */
 int   net_pilots(const Net *n);                         /* guest: how many pilots the host has, itself included */
 bool  net_failed(const Net *n);
 bool  net_joining(const Net *n);
@@ -212,7 +216,8 @@ void  net_ports(int game, int find);                     /* other ports than the
 /* ---------- drawing ---------- */
 void render_world(const Game *g);
 void render_hud(const Game *g, int me, int highScore);
-void render_menu(int best, const char *notice);
+void render_stats(int fps, int ping);                    /* ping in milliseconds, or -1 for none */
+void render_menu(int best, const char *notice, bool advanced);
 void render_host(const char *ip, bool failed, char guests[][16], int count);
 void render_wait(int me, int pilots);
 void render_join(char ips[][16], int count, int sel, const char *typed, const char *status);

@@ -156,32 +156,92 @@ static void DrawAirstrip(const World *w) {
     }
 }
 
-/* Planes are drawn in their own frame: x along the nose, y up through the top wing. */
+/* Planes are drawn in their own frame: x along the nose, y up through the top wing, z out along
+   the wings towards the viewer. The plane is made of parts with a place in all three, turned
+   about the nose by however far it has rolled and then looked at from the side: the right way up
+   that is the plain side view, on its back the same upside down, and in between, while it is
+   rolling over, the wings open out into the broad plates they are and the view passes over the
+   top of the plane or under its belly. A point (y, z) lands at height y cos - z sin, and the
+   parts nearest the viewer are drawn last. */
+static Color Shade(Color c, float k) { return (Color){ (unsigned char)(c.r * k), (unsigned char)(c.g * k), (unsigned char)(c.b * k), c.a }; }
+
+/* A flat plate lying across the plane, like a wing: from x0 to x1, at height y, reaching `half` out each side. */
+static void Plate(float x0, float x1, float y, float half, float thick, float co, float si, Color col) {
+    float h = 2 * half * fabsf(si) + thick * fabsf(co);
+    if (fabsf(si) < 0.2f) DrawRectangleRec((Rectangle){ x0, y * co - h * 0.5f, x1 - x0, h }, col);
+    else DrawRectangleRounded((Rectangle){ x0, y * co - h * 0.5f, x1 - x0, h }, 0.7f * fabsf(si), 6, col);      /* seen flat on, its tips are rounded */
+}
+
+/* A round marking painted on a wing, squashed by how far the wing is tilted away. */
+static void Mark(float x, float y, float r, float squash, Color col) {
+    rlPushMatrix();
+    rlTranslatef(x, y, 0);
+    rlScalef(1, squash, 1);
+    DrawCircleV((Vector2){ 0, 0 }, r, col);
+    rlPopMatrix();
+}
+
 static void DrawBiplane(const Plane *p, Color body, Color wing, Color trim) {
     Vector2 s = S(p->x, p->y);
+    /* how far round it is: 0 the right way up, half a turn on its back. A flip carries on round
+       the same way each time, so one shows the top of the plane and the next its belly. */
+    float t = 1 - clampf(p->roll / ROLL_TIME, 0, 1);
+    t = t * t * (3 - 2 * t);
+    float turn = (p->flipped ? 0 : PI) + PI * t;
+    float co = cosf(turn), si = sinf(turn);
+    if (p->roll <= 0) { co = p->flipped ? -1 : 1; si = 0; }
     rlPushMatrix();
     rlTranslatef(s.x, s.y, 0);
     rlRotatef(-p->angle * RAD2DEG, 0, 0, 1);
-    rlScalef(1.25f, p->flipped ? 1.25f : -1.25f, 1);
+    rlScalef(1.25f, -1.25f, 1);
     Color dark = (Color){ 40, 36, 40, 255 };
-    /* undercarriage */
-    DrawLineEx((Vector2){ 2, -4 }, (Vector2){ 5, -9 }, 1.5f, dark);
-    DrawLineEx((Vector2){ 9, -4 }, (Vector2){ 5, -9 }, 1.5f, dark);
-    DrawCircleV((Vector2){ 5, -9 }, 3.2f, dark);
-    DrawLineEx((Vector2){ -17, -1 }, (Vector2){ -19, -5 }, 1.5f, dark);
-    /* tail */
-    DrawTriangle((Vector2){ -19, 1 }, (Vector2){ -11, 2 }, (Vector2){ -18, 11 }, trim);
-    DrawLineEx((Vector2){ -20, 1.5f }, (Vector2){ -11, 1.5f }, 2.5f, wing);
-    /* fuselage, tapering to the tail */
-    DrawTriangle((Vector2){ -19, 0 }, (Vector2){ -6, 4.5f }, (Vector2){ -6, -4 }, body);
-    DrawRectangleRec((Rectangle){ -6, -4, 18, 8.5f }, body);
-    DrawRectangleRec((Rectangle){ 11, -3.5f, 4, 7.5f }, trim);
-    DrawCircleV((Vector2){ -2, 5.5f }, 2.6f, dark);            /* the pilot */
-    /* wings and the struts between them */
-    DrawLineEx((Vector2){ 0, -4 }, (Vector2){ 1.5f, 10 }, 1.3f, dark);
-    DrawLineEx((Vector2){ 8, -4 }, (Vector2){ 9.5f, 10 }, 1.3f, dark);
-    DrawLineEx((Vector2){ -3, -4.5f }, (Vector2){ 10, -4.5f }, 3, wing);
-    DrawLineEx((Vector2){ -2, 10.5f }, (Vector2){ 12, 10.5f }, 3, wing);
+    Color under = Shade(wing, 1 - 0.22f * clampf(-si * 2.5f, 0, 1));   /* the underside of a wing is in shadow */
+    const float span = 15;
+    for (int k = 0; k < 8; k++) {
+        switch (si >= 0 ? k : 7 - k) {                          /* from the wheels up, or seen from below, from the top wing down */
+        case 0:                                                 /* undercarriage: a wheel each side, and the tail skid */
+            for (int side = -1; side <= 1; side += 2) {
+                float leg = -4 * co - side * 3 * si, wheel = -9 * co - side * 4 * si;
+                DrawLineEx((Vector2){ 2, leg }, (Vector2){ 5, wheel }, 1.5f, dark);
+                DrawLineEx((Vector2){ 9, leg }, (Vector2){ 5, wheel }, 1.5f, dark);
+                DrawCircleV((Vector2){ 5, wheel }, 3.2f, dark);
+            }
+            DrawLineEx((Vector2){ -17, -1 * co }, (Vector2){ -19, -5 * co }, 1.5f, dark);
+            break;
+        case 1:                                                 /* lower wing; from below, its markings show */
+            Plate(-3, 10, -4.5f, span, 3, co, si, si < 0 ? under : wing);
+            if (si < -0.3f)
+                for (int side = -1; side <= 1; side += 2) Mark(3.5f, -4.5f * co - side * 9 * si, 3.4f, -si, trim);
+            break;
+        case 2:                                                 /* fuselage, tapering to the tail: round, so the same from all sides */
+            DrawTriangle((Vector2){ -19, 0 }, (Vector2){ -6, 4.25f + 0.25f * co }, (Vector2){ -6, -4.25f + 0.25f * co }, body);
+            DrawRectangleRec((Rectangle){ -6, -4.25f + 0.25f * co, 18, 8.5f }, body);
+            DrawRectangleRec((Rectangle){ 11, -3.75f + 0.25f * co, 4, 7.5f }, trim);
+            break;
+        case 3:                                                 /* tailplane */
+            Plate(-20, -11, 1.5f, 6.5f, 2.5f, co, si, si < 0 ? under : wing);
+            break;
+        case 4:                                                 /* fin: upright, so edge on from above */
+            DrawTriangle((Vector2){ -19, 1 * co }, (Vector2){ -11, 2 * co }, (Vector2){ -18, 11 * co }, trim);
+            if (fabsf(co) < 0.35f) DrawLineEx((Vector2){ -19.5f, 5 * co }, (Vector2){ -11, 2 * co }, 1.6f, trim);
+            break;
+        case 5:
+            DrawCircleV((Vector2){ -2, 5.5f * co }, 2.6f, dark);       /* the pilot */
+            break;
+        case 6:                                                 /* the struts between the wings, a pair each side */
+            for (int side = -1; side <= 1; side += 2) {
+                float off = -side * 8 * si;
+                DrawLineEx((Vector2){ 0, -4 * co + off }, (Vector2){ 1.5f, 10 * co + off }, 1.3f, dark);
+                DrawLineEx((Vector2){ 8, -4 * co + off }, (Vector2){ 9.5f, 10 * co + off }, 1.3f, dark);
+            }
+            break;
+        case 7:                                                 /* upper wing; from above, its markings show */
+            Plate(-2, 12, 10.5f, span, 3, co, si, si < 0 ? under : wing);
+            if (si > 0.3f)
+                for (int side = -1; side <= 1; side += 2) Mark(5, 10.5f * co - side * 9 * si, 3.4f, si, trim);
+            break;
+        }
+    }
     /* propeller, seen edge on */
     float blade = 4 + 6 * fabsf(sinf(p->propPhase));
     DrawLineEx((Vector2){ 16, -blade }, (Vector2){ 16, blade }, 2, (Color){ 60, 44, 30, 220 });
@@ -461,7 +521,6 @@ void render_hud(const Game *g, int me, int highScore) {
     if (p->alive && p->stalled && fmodf(g->time, 0.3f) < 0.18f) TextCentred("STALL", 210, 30, C_WARN);
     else if (p->alive && pl->fuel <= 0 && !p->grounded) TextCentred("NO FUEL", 210, 30, C_WARN);
     else if (p->alive && p->engineHits >= 3 && !p->grounded) TextCentred("ENGINE DEAD", 210, 30, C_WARN);
-    if (pl->autopilot) DrawText("AUTOPILOT: HOME", 22, 16, 20, C_TEAL);
     if (p->alive && p->grounded && g->time < 12 && g->round == 1 && g->score == 0)
         TextCentred("X to open the throttle, then  ,  to lift the nose", 250, 20, C_INK);
 }
@@ -481,7 +540,15 @@ static void Choice(int x, int key, const char *name, const char *note) {
     DrawText(note, x + 14, 280, 10, C_INK);
 }
 
-void render_menu(int best, const char *notice) {
+/* A small counter in the corner of the view: frames a second and, in a network game, the delay. */
+void render_stats(int fps, int ping) {
+    const char *t = ping >= 0 ? TextFormat("%d FPS   %d ms", fps, ping) : TextFormat("%d FPS", fps);
+    int w = MeasureText(t, 10);
+    DrawRectangle(SCREEN_W - w - 14, 4, w + 10, 16, (Color){ 0, 0, 0, 90 });
+    DrawText(t, SCREEN_W - w - 9, 7, 10, (Color){ 255, 255, 255, 210 });
+}
+
+void render_menu(int best, const char *notice, bool advanced) {
     DrawRectangle(0, 0, SCREEN_W, SCREEN_H, (Color){ 16, 16, 28, 120 });
     TextCentred("CANVAS WINGS", 70, 90, C_INK);
     TextCentred("bomb the enemy's works, mind your fuel, get home in one piece", 168, 20, (Color){ 250, 214, 150, 255 });
@@ -491,13 +558,14 @@ void render_menu(int best, const char *notice) {
     if (notice[0]) TextCentred(notice, 328, 20, C_WARN);
     else TextCentred("press 1, 2 or 3", 328, 20, C_INK);
 
-    static const char *keys[][2] = {
-        { ",  or  Left", "nose up (rotate counter-clockwise)" }, { "/  or  Right", "nose down (rotate clockwise)" },
+    const char *keys[][2] = {
+        { ",  or  Left", advanced ? "pull the nose towards the top wing" : "nose up (rotate counter-clockwise)" },
+        { "/  or  Right", advanced ? "push the nose the other way" : "nose down (rotate clockwise)" },
         { ".", "flip over; on the ground, turn round" },         { "X  or  Up", "more throttle" },
         { "Z  or  Down", "less throttle" },                       { "Space", "machine gun" },
-        { "B", "drop a bomb" },                                   { "H", "fly home and land by itself" },
-        { "S", "sound on or off" },                               { "P / Esc", "pause / back to this menu" },
-        { "F", "full screen or a window" },
+        { "B", "drop a bomb" },                                   { "S", "sound on or off" },
+        { "P / Esc", "pause / back to this menu" },               { "F", "full screen or a window" },
+        { "C", advanced ? "controls: ADVANCED (press C for easy)" : "controls: EASY (press C for advanced)" },
     };
     DrawRectangle(SCREEN_W / 2 - 330, 384, 660, 176, (Color){ 30, 32, 42, 215 });
     for (int i = 0; i < 11; i++) {

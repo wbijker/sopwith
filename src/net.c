@@ -32,7 +32,7 @@
 
 #define GAME_PORT   47800               /* TCP: the game itself */
 #define FIND_PORT   47801               /* UDP: hosts announcing themselves */
-#define MAGIC       0x35474E57u         /* "WNG5" */
+#define MAGIC       0x36474E57u         /* "WNG6" */
 #define BUF_SIZE    (64 * 1024)
 #define MAX_FOUND   6
 #define MAX_GUESTS  (MAX_PILOTS - 1)
@@ -43,7 +43,7 @@ void net_ports(int game, int find) { gamePort = game; findPort = find; }
 
 typedef struct { unsigned magic; int snapSize, inputSize; } Hello;
 typedef struct { char ip[16]; double seen; } Found;
-typedef struct { unsigned seq; float dt; Input in; } InputMsg;      /* guest to host, once a frame */
+typedef struct { unsigned seq; float dt, ping; Input in; } InputMsg;    /* guest to host, once a frame; ping is the delay it has measured */
 /* What the host sends. Before the game starts it is this alone, to say who is waiting: which
    pilot the guest is, and how many there are. Once it has, the state follows, and the rest is
    the last of the guest's frames the host has flown, how far the host's clock has run ahead of
@@ -67,6 +67,7 @@ typedef struct {
     char ip[16];
     unsigned ack;                       /* the last of the guest's frames the host has flown */
     float lead;                         /* the host's clock less the guest frames it has flown */
+    float ping;                         /* host: the delay this guest says it sees, in seconds; 0 if not known yet */
     unsigned sfxOwed;                   /* host: sounds made since the last state that went out */
     double told, since;                 /* host: when this guest was last told who is waiting; when it called */
     int  inLen, outLen;
@@ -86,6 +87,8 @@ struct Net {
     int   you, pilots;                  /* guest: which pilot it is, and how many there are, as last told */
     Input held[MAX_PILOTS];             /* guest: everyone's controls as last told */
     InputMsg past[HISTORY];             /* guest: its own recent frames */
+    double sent[HISTORY];               /* guest: when each of them went */
+    float ping;                         /* guest: there and back to the host, smoothed, in seconds; 0 if not known yet */
     Peer peers[MAX_GUESTS];             /* host: guest i flies pilot i + 1; a guest's one line to the host is peers[0] */
 };
 
@@ -128,7 +131,7 @@ static void Greet(Net *n, Peer *p) {
     setsockopt(p->fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);      /* send small messages at once */
     setsockopt(p->fd, SOL_SOCKET, SO_SNDBUF, &room, sizeof room);
     p->ack = p->sfxOwed = 0;
-    p->lead = 0;
+    p->lead = p->ping = 0;
     p->told = 0;
     p->ready = p->lost = false;
     p->inLen = p->outLen = 0;
@@ -402,6 +405,16 @@ bool net_dropped(const Net *n) { return n->dropped; }
 int  net_me(const Net *n) { return n->you; }
 int  net_pilots(const Net *n) { return n->pilots; }
 
+/* The delay on the line in milliseconds, or -1 if it is not known yet: for a guest the time its
+   controls take to reach the host and show in the state that comes back, and for the host the
+   worst that any guest reports. */
+int net_ping(const Net *n) {
+    float worst = n->hosting ? 0 : n->ping;
+    for (int i = 0; n->hosting && i < MAX_GUESTS; i++)
+        if (n->peers[i].ready && n->peers[i].ping > worst) worst = n->peers[i].ping;
+    return worst > 0 ? (int)(worst * 1000 + 0.5f) : -1;
+}
+
 static void Eat(Peer *p, int size) {
     p->inLen -= size;
     memmove(p->in, p->in + size, p->inLen);
@@ -410,8 +423,9 @@ static void Eat(Peer *p, int size) {
 /* ---------- the guests' controls ---------- */
 /* A guest's side of a frame: send the controls, and remember them to fly again later. */
 void net_send_input(Net *n, const Input *in, float dt) {
-    InputMsg m = { ++n->seq, dt, *in };
+    InputMsg m = { ++n->seq, dt, n->ping, *in };
     n->past[m.seq % HISTORY] = m;
+    n->sent[m.seq % HISTORY] = Now();
     Send(n, &n->peers[0], &m, sizeof m, false);
 }
 
@@ -424,16 +438,16 @@ void net_recv_input(Net *n, Input ins[MAX_PILOTS], float dt) {
         Input *in = &ins[i + 1];
         InputMsg got;
         if (!p->ready) { *in = (Input){ 0 }; continue; }
-        in->flip = in->bomb = in->home = false;
+        in->flip = in->bomb = false;
         p->lead += dt;
         while (p->inLen >= (int)sizeof got) {
             memcpy(&got, p->in, sizeof got);
             Eat(p, sizeof got);
             got.in.flip |= in->flip;
             got.in.bomb |= in->bomb;
-            got.in.home |= in->home;
             *in = got.in;
             p->ack = got.seq;
+            p->ping = got.ping;
             p->lead -= clampf(got.dt, 0, 0.05f);
         }
         if (fabsf(p->lead) > 1) p->lead = 0;                     /* one side stood still for a while */
@@ -486,7 +500,7 @@ void net_send_state(Net *n, const Game *g, const Input ins[MAX_PILOTS]) {
     h.playing = true;
     for (int i = 0; i < MAX_PILOTS; i++) {
         h.held[i] = ins[i];
-        h.held[i].flip = h.held[i].bomb = h.held[i].home = false;       /* a key press is not something to carry on with */
+        h.held[i].flip = h.held[i].bomb = false;       /* a key press is not something to carry on with */
     }
     for (int i = 0; i < MAX_GUESTS; i++) {
         Peer *to = &n->peers[i];
@@ -524,6 +538,10 @@ static void Unpack(Net *n, Game *g, const unsigned char *p, const SnapHead *h) {
         memcpy(&q, p + 2, sizeof q);
         if (i < MAX_PARTS)
             g->parts[i] = (Particle){ q.x / 6.0f, q.y / 16.0f, q.vx / 32.0f, q.vy / 32.0f, q.life / 100.0f, q.span / 100.0f, q.size / 4.0f, q.kind };
+    }
+    if (h->ack != n->peers[0].ack && n->seq - h->ack < HISTORY) {       /* a frame of ours has been there and back */
+        float took = (float)(Now() - n->sent[h->ack % HISTORY]);
+        n->ping = n->ping > 0 ? n->ping + (took - n->ping) * 0.1f : took;
     }
     n->peers[0].ack = h->ack;
     n->peers[0].lead = h->lead;
@@ -595,7 +613,7 @@ void net_predict(Net *n, Game *g, bool fresh) {
         *mine = m->in;
         if (dt > cut) game_update(g, ins, dt - cut);
     }
-    mine->flip = mine->bomb = mine->home = false;
+    mine->flip = mine->bomb = false;
     for (; skip < -0.0005f; skip += 0.02f) game_update(g, ins, fminf(-skip, 0.02f));     /* further, on the same controls */
     g->sfx = sfx;                       /* the sounds are the host's to call */
 }

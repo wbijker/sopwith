@@ -5,7 +5,8 @@
 /* ---------- enemy pilots ----------
    Enemy planes obey the same flight rules as the player. Each one patrols its own side of the
    map at a comfortable height and turns on the player when they come within sight. Later rounds
-   give them sharper turns, longer sight and a faster trigger. */
+   give them sharper turns and longer sight. One that is brought down stays down for the rest of
+   the round. */
 
 /* The first two rounds are flown against ground fire alone. One enemy plane turns up in round
    three and a second in round five; there are never more than two. */
@@ -43,8 +44,7 @@ void enemies_setup(Game *g) {
 void enemy_kill(Game *g, Plane *e, bool byPlayer) {
     if (!e->alive) return;
     game_explode(g, e->x, e->y, 1.1f);
-    e->alive = false;
-    e->respawn = 5;
+    e->alive = false;                   /* and it stays down: no replacement until the next round */
     if (byPlayer) g->score += 250;
 }
 
@@ -67,7 +67,7 @@ static PlaneCtl Think(Game *g, Plane *e, int index, float dt) {
         e->throttle = 0.75f + 0.2f * skill;
         if (fabsf(angdiff(des, e->angle)) < 0.12f && dist < 420 && e->fireCd <= 0) {
             game_fire_gun(g, e, true);
-            e->fireCd = 0.8f * fmaxf(0.6f, 1 - 0.06f * (g->round - 1));      /* single shots, a little quicker each round */
+            e->fireCd = ENEMY_FIRE_GAP;                                     /* single shots, well spaced */
         }
     } else {
         if (e->x < 1500) side = 1;
@@ -89,7 +89,7 @@ static PlaneCtl Think(Game *g, Plane *e, int index, float dt) {
     else if (e->speed < 125 && sinf(des) > 0.1f) des = facing > 0 ? -0.15f : PI + 0.15f;
     if (e->y > CEILING - 100 && sinf(des) > 0) des = facing > 0 ? -0.2f : PI + 0.2f;
 
-    e->flipped = cosf(e->angle) < 0;                            /* they always fly wheels down */
+    plane_flip(e, cosf(e->angle) < 0);                          /* they always fly wheels down */
     e->fireCd -= dt;
     return (PlaneCtl){ clampf(angdiff(des, e->angle) * 4, -1, 1) * skill, 0, false };
 }
@@ -97,10 +97,7 @@ static PlaneCtl Think(Game *g, Plane *e, int index, float dt) {
 void enemies_update(Game *g, float dt) {
     for (int i = 0; i < g->numEnemies; i++) {
         Plane *e = &g->enemies[i];
-        if (!e->alive) {
-            if ((e->respawn -= dt) <= 0 && g->state != ST_OVER) Spawn(g, e, WORLD_W - 150);
-            continue;
-        }
+        if (!e->alive) continue;
         PlaneCtl c = Think(g, e, i, dt);
         if (plane_step(e, &g->world, c, true, dt) == EV_CRASH) enemy_kill(g, e, false);
     }

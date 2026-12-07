@@ -42,15 +42,17 @@ void game_explode(Game *g, float x, float y, float size) {
     g->sfx |= SFX_BOOM;
 }
 
-static void SpawnBullet(Game *g, float x, float y, float vx, float vy, bool hostile) {
+static void SpawnBullet(Game *g, float x, float y, float vx, float vy, bool hostile, int owner) {
     for (int i = 0; i < MAX_BULLETS; i++)
-        if (!g->bullets[i].live) { g->bullets[i] = (Bullet){ x, y, vx, vy, true, hostile }; return; }
+        if (!g->bullets[i].live) { g->bullets[i] = (Bullet){ x, y, vx, vy, true, hostile, (signed char)owner }; return; }
 }
 
 void game_fire_gun(Game *g, const Plane *p, bool hostile) {
     float c = cosf(p->angle), s = sinf(p->angle);
     float v = (hostile ? ENEMY_BULLET_V : BULLET_V) + p->speed;
-    SpawnBullet(g, p->x + c * 26, p->y + s * 26, c * v, s * v, hostile);
+    int owner = -1;                     /* which player fired it: their own shot cannot hurt them */
+    for (int i = 0; i < MAX_PILOTS && !hostile; i++) if (p == &g->pilots[i].plane) owner = i;
+    SpawnBullet(g, p->x + c * 26, p->y + s * 26, c * v, s * v, hostile, owner);
     g->sfx |= SFX_GUN;
 }
 
@@ -91,7 +93,6 @@ static void ResetPilot(Game *g, Pilot *pl) {
     pl->ammo = AMMO_MAX;
     pl->bombsLeft = BOMBS_MAX;
     pl->fuel = FUEL_MAX;
-    pl->autopilot = false;
     /* flying alone, the sky is swept of enemy shot for a fresh start */
     if (g->numPilots == 1)
         for (int i = 0; i < MAX_BULLETS; i++) if (g->bullets[i].hostile) g->bullets[i].live = false;
@@ -103,7 +104,6 @@ static void KillPilot(Game *g, Pilot *pl, const char *why) {
     game_explode(g, p->x, p->y, 1.3f);
     p->alive = false;
     pl->lives--;
-    pl->autopilot = false;
     pl->deadTimer = 2.5f;
     Say(pl, why, 2.5f);
 }
@@ -178,8 +178,8 @@ static void TankGun(Game *g, Target *t, float dt) {
     float gx = t->x, gy = t->y + targetH[t->kind] - 5;
     const Plane *p = game_nearest_pilot(g, gx, gy);
     float dx = p->x - gx, dy = p->y - gy, dist = hypotf(dx, dy);
-    const float range = 560;
-    const float shellV = 330;
+    const float range = 700;            /* it reaches a long way, but the shell is slow enough to see coming */
+    const float shellV = 300;
     t->cd -= dt;
     float want = PI * 0.75f;
     bool inRange = p->alive && !p->grounded && dy > 30 && dist < range;
@@ -188,7 +188,7 @@ static void TankGun(Game *g, Target *t, float dt) {
         float lead = dist / shellV, ax = dx, ay = dy;
         for (int n = 0; n < 3; n++) {
             ax = dx + cosf(p->angle) * p->speed * lead;
-            ay = dy + sinf(p->angle) * p->speed * lead + 0.5f * SHOT_G * lead * lead;
+            ay = dy + sinf(p->angle) * p->speed * lead + 0.5f * SHELL_G * lead * lead;
             lead = fminf(hypotf(ax, ay) / shellV, 2.5f);
         }
         want = atan2f(ay, ax);
@@ -196,7 +196,7 @@ static void TankGun(Game *g, Target *t, float dt) {
     }
     t->aim += clampf(angdiff(want, t->aim), -1.6f * dt, 1.6f * dt);
     if (inRange && t->cd <= 0 && fabsf(angdiff(want, t->aim)) < 0.08f) {
-        SpawnBullet(g, gx + cosf(t->aim) * 22, gy + sinf(t->aim) * 22, cosf(t->aim) * shellV, sinf(t->aim) * shellV, true);
+        SpawnBullet(g, gx + cosf(t->aim) * 22, gy + sinf(t->aim) * 22, cosf(t->aim) * shellV, sinf(t->aim) * shellV, true, SHELL);
         Emit(g, P_SMOKE, gx + cosf(t->aim) * 24, gy + sinf(t->aim) * 24, 0, 10, 0.5f, 5);
         t->cd = fmaxf(0.9f, 1.5f - 0.1f * (g->round - 1)) * (t->kind == T_SHIP ? 1.6f : 1);
         g->sfx |= SFX_SHELL;
@@ -222,7 +222,7 @@ static void UpdateBullets(Game *g, float dt) {
     for (int i = 0; i < MAX_BULLETS; i++) {
         Bullet *b = &g->bullets[i];
         if (!b->live) continue;
-        if (b->hostile) b->vy -= SHOT_G * dt;       /* enemy shot arcs over and comes back to earth */
+        if (b->hostile) b->vy -= (b->owner == SHELL ? SHELL_G : SHOT_G) * dt;       /* enemy shot arcs over and comes back to earth */
         b->x += b->vx * dt;
         b->y += b->vy * dt;
         /* a player's shot never runs out of puff: it goes on until it hits something or leaves the world */
@@ -252,6 +252,17 @@ static void UpdateBullets(Game *g, float dt) {
                 for (int n = 0; n < 4; n++) Emit(g, P_SPARK, b->x, b->y, Rnd2(g) * 90, Rnd2(g) * 90, 0.3f, 2);
                 g->sfx |= SFX_HIT;
                 if (--e->hp <= 0) enemy_kill(g, e, true);
+            }
+        }
+        /* a player's shot does for another player's plane as it would for the enemy's, unless
+           that plane is on the ground: nobody is shot up on the runway by their own side */
+        for (int k = 0; k < MAX_PILOTS && b->live; k++) {
+            Plane *p = &g->pilots[k].plane;
+            if (k != b->owner && g->pilots[k].active && p->alive && !p->grounded && hypotf(b->x - p->x, b->y - p->y) < 14) {
+                b->live = false;
+                for (int n = 0; n < 4; n++) Emit(g, P_SPARK, b->x, b->y, Rnd2(g) * 90, Rnd2(g) * 90, 0.3f, 2);
+                g->sfx |= SFX_HIT;
+                if (--p->hp <= 0) KillPilot(g, &g->pilots[k], "SHOT DOWN BY YOUR OWN SIDE");
             }
         }
         if (!b->live) continue;
@@ -309,67 +320,6 @@ static void UpdateParticles(Game *g, float dt) {
     }
 }
 
-/* ---------- flying home on H ----------
-   The autopilot heads for the strip above the ground, comes down a steady slope to a point
-   near the runway's near end, and holds the wheels just off it until they touch. There is a
-   hill hard against the left end of the strip, so unless the plane is already low on that side
-   it lands from the right: if it is too high, too fast or on the wrong side it first flies out
-   to the right, turns round over the top and comes back in. */
-static PlaneCtl Autopilot(Game *g, Pilot *pl, float dt) {
-    Plane *p = &pl->plane;
-    const World *w = &g->world;
-    PlaneCtl c = { 0 };
-    if (p->grounded) {
-        p->throttle = 0;
-        if (p->speed < 1) pl->autopilot = false;
-        return c;
-    }
-    float level = w->homeY + WHEEL, dir, alt, want;
-    const float look = 110;
-    if (pl->apDir == 0) {                                        /* just switched on: pick an approach */
-        pl->apDir = p->x < w->homeX - w->stripHalf ? 1 : -1;
-        pl->apOut = false;
-    }
-    float touchX = w->homeX - pl->apDir * (w->stripHalf - 70);
-    float dist = (touchX - p->x) * pl->apDir;                    /* still to go before the wheels should touch */
-    if (!pl->apOut) {
-        bool tooHigh = dist < 1400 && p->y - level > fmaxf(dist, 0) * 0.30f + 40;
-        bool tooFast = dist < 200 && p->speed > 185;
-        bool past = dist < -(2 * w->stripHalf - 130);
-        if (tooHigh || tooFast || past) pl->apOut = true;
-    }
-    /* far enough out, and low enough for the height the turn will add: turn back and land
-       leftwards. Over high ground it flies on until the way down from there is shallow enough. */
-    float back = p->x - (w->homeX + w->stripHalf - 70);
-    if (pl->apOut && p->x > w->homeX + w->stripHalf + 1200 && (p->y + 230 - level < back * 0.30f + 40 || p->x > WORLD_W - 700)) {
-        pl->apOut = false;
-        pl->apDir = -1;
-        touchX = w->homeX + w->stripHalf - 70;
-        dist = p->x - touchX;
-    }
-    if (pl->apOut) {
-        dir = 1;
-        alt = fmaxf(level + 190, world_rise(w, p->x, 1, 450) + 90);
-        want = 0.9f;
-    } else {
-        dir = pl->apDir;
-        float aimD = dist - look;
-        alt = level + (aimD > 0 ? fminf(aimD * 0.16f, 380) : -8);
-        if (aimD > 80) alt = fmaxf(alt, world_rise(w, p->x, dir, clampf(aimD, look, 450)) + 75);
-        want = dist > 1600 ? 0.9f : 0.48f;
-    }
-    float pitch = clampf(atan2f(alt - p->y, look), -0.45f, 0.6f);
-    float des = dir > 0 ? pitch : PI - pitch;
-    if (cosf(p->angle) * dir < 0) {                             /* facing the wrong way: turn round over the top */
-        des = dir > 0 ? 0.9f : PI - 0.9f;
-        want = 0.9f;
-    } else p->flipped = dir < 0;
-    if (p->speed < 115 && want < 0.7f) want = 0.7f;
-    p->throttle += clampf(want - p->throttle, -1.2f * dt, 1.2f * dt);
-    c.pitch = clampf(angdiff(des, p->angle) * 5, -1, 1);
-    return c;
-}
-
 /* ---------- one step of a player ---------- */
 static void UpdatePilot(Game *g, Pilot *pl, Input in, float dt) {
     Plane *p = &pl->plane;
@@ -381,9 +331,6 @@ static void UpdatePilot(Game *g, Pilot *pl, Input in, float dt) {
         return;
     }
     PlaneCtl c = { in.pitch, in.throttle, in.flip };
-    if (in.home) { pl->autopilot = !pl->autopilot; pl->apDir = 0; }
-    if (in.pitch != 0 || in.throttle != 0 || in.flip) pl->autopilot = false;     /* touching the controls takes over */
-    if (pl->autopilot) c = Autopilot(g, pl, dt);
     bool wasStalled = p->stalled;
     int ev = plane_step(p, &g->world, c, pl->fuel > 0 && p->engineHits < 3, dt);
     if (ev == EV_CRASH) {
@@ -556,6 +503,13 @@ void game_update(Game *g, const Input in[MAX_PILOTS], float dt) {
         UpdatePilot(g, pl, in[i], dt);
         TrailSmoke(g, &pl->plane, pl->plane.hp * 2 <= game_max_hp(g) || pl->plane.engineHits > 0, dt);
     }
+    /* two players' planes that meet in the air are both lost; on the ground they are in each other's way and no more */
+    for (int i = 0; i < MAX_PILOTS; i++)
+        for (int k = i + 1; k < MAX_PILOTS; k++) {
+            Pilot *a = &g->pilots[i], *b = &g->pilots[k];
+            if (!a->active || !b->active || !a->plane.alive || !b->plane.alive || a->plane.grounded || b->plane.grounded) continue;
+            if (hypotf(a->plane.x - b->plane.x, a->plane.y - b->plane.y) < 22) { KillPilot(g, a, "COLLISION"); KillPilot(g, b, "COLLISION"); }
+        }
     enemies_update(g, dt);
     for (int i = 0; i < g->numEnemies; i++) TrailSmoke(g, &g->enemies[i], g->enemies[i].hp < 2, dt);
     UpdateTargets(g, dt);
